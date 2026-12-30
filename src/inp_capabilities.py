@@ -14,7 +14,7 @@ Dois conceitos separados:
 from __future__ import annotations
 
 import json
-from typing import Dict, Iterable, List, Optional, Set
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from fc_profile import FCProfileError, keyword_params, normalize_keyword
 
@@ -602,8 +602,63 @@ def validate_capabilities(model) -> None:
                     reported.add((eq.line, dep))
                     errors.append(equation_conflict_message(eq.line, nid, dof_v, step_num=idx))
 
+    # Pendencia F2: CCX 2.23 trata os 3 DOFs de cada no de um *RIGID BODY como
+    # dependentes de MPC. *BOUNDARY nesse no/DOF -> "*ERROR in cascade ... dependent
+    # side of a MPC and a SPC"; *EQUATION com esse DOF como 1o termo -> "*ERROR reading
+    # *EQUATION ... dependent side of two different MPC's". REF NODE e ROT NODE nao
+    # sao dependentes (o CCX aceita *BOUNDARY neles).
+    if rbs and not errors:
+        from inp_parser import effective_steps
+
+        nsets_up = {k.upper(): v for k, v in model.nsets.items()}
+        elsets_up = {k.upper(): v for k, v in model.elsets.items()}
+        rb_dep: Dict[Tuple[int, int], int] = {}
+        for rb in rbs:
+            if rb.nset:
+                key = next((k for k in nsets_up if k == rb.nset.upper()), None)
+                body = list(nsets_up[key]) if key is not None else []
+            elif rb.elset:
+                key = next((k for k in elsets_up if k == rb.elset.upper()), None)
+                body = []
+                for eid in (elsets_up[key] if key is not None else []):
+                    el = model.elements.get(eid) or getattr(model, "spring_elements", {}).get(eid)
+                    if el is not None:
+                        body.extend(el.nodes)
+            else:
+                body = []
+            for nid in body:
+                nid = int(nid)
+                if nid == rb.ref_node or nid == rb.rot_node:
+                    continue
+                for d in (1, 2, 3):
+                    rb_dep.setdefault((nid, d), rb.line)
+        if rb_dep:
+            reported = set()
+            for idx, eff in enumerate(effective_steps(model), 1):
+                for bc in eff.boundary:
+                    dep = (int(bc.node), int(bc.dof))
+                    if dep in rb_dep and ("b", dep) not in reported:
+                        reported.add(("b", dep))
+                        errors.append(rigid_body_conflict_message(rb_dep[dep], dep[0], dep[1], "boundary", step_num=idx))
+                for eq in eff.equations:
+                    dep = (int(eq.terms[0][0]), int(eq.terms[0][1]))
+                    if dep in rb_dep and ("e", eq.line, dep) not in reported:
+                        reported.add(("e", eq.line, dep))
+                        errors.append(rigid_body_conflict_message(rb_dep[dep], dep[0], dep[1], "equation", eq_line=eq.line))
+
     if errors:
         raise InpNotImplementedError("O FenicsEDSS recusou o .inp:\n- " + "\n- ".join(errors))
+
+
+def rigid_body_conflict_message(rb_line: int, node: int, dof: int, kind: str, step_num=None, eq_line=None) -> str:
+    if kind == "boundary":
+        where = " no passo {0}".format(step_num) if step_num is not None else ""
+        return ("L{0}: *RIGID BODY: o no {1}, DOF {2} pertence ao corpo rigido (DOF dependente de MPC) e tambem "
+                "esta prescrito por *BOUNDARY{3}. O CalculiX 2.23 recusa este caso "
+                "(\"dependent side of a MPC and a SPC\").".format(rb_line, node, dof, where))
+    return ("L{0}: *EQUATION no {1}, DOF {2}: o DOF dependente (1o termo) pertence ao *RIGID BODY de L{3}. "
+            "O CalculiX 2.23 recusa este caso (\"dependent side of two different MPC's\").".format(
+                eq_line, node, dof, rb_line))
 
 
 def equation_conflict_message(line: int, node: int, dof: int, previous_line=None, step_num=None) -> str:

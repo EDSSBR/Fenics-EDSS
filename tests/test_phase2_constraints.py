@@ -263,10 +263,10 @@ def test_rigid_body_nset_rotacao_e_momento_e_elset_automatico(tmp_path):
     p2 = _w(tmp_path, "rb_el.inp", inp_el)
     out2 = tmp_path / "out_rb_el"
     res2 = _run_cli(p2, out2)
-    assert res2.returncode == 0, res2.stdout + res2.stderr
-    mf2 = json.loads((out2 / "run_manifest.json").read_text(encoding="utf-8"))
-    # Corpo inteiro rigido e engastado em FIX -> deslocamento identicamente zero
-    assert mf2["steps"][0]["u_max"] < 1e-14
+    # Pendencia F2: ELSET=EALL inclui os nos de FIX com *BOUNDARY; o CCX 2.23 recusa
+    # (exit 201, "dependent side of a MPC and a SPC"), logo o FenicsEDSS tambem recusa.
+    assert res2.returncode == 2, res2.stdout + res2.stderr
+    assert "dependent side of a MPC and a SPC" in res2.stdout + res2.stderr
 
 
 # --- *EQUATION REMOVE / REMOVE ALL -----------------------------------------
@@ -369,3 +369,52 @@ def test_equation_termos_independentes_com_boundary_e_remocao_aceitos(tmp_path):
     )
     with pytest.raises(FCProfileError, match="passo 2"):
         validate_capabilities(parse_inp(str(_w(tmp_path, "depois.inp", later))))
+
+
+
+
+# --- Pendencia F2: *RIGID BODY x *BOUNDARY / *EQUATION (CCX 2.23, exit 201) ---
+
+RB_CUBE = CUBE + "*NODE\n9, 2., 0.5, 0.5\n10, 2., 0.5, 0.5\n*RIGID BODY, NSET=TIP, REF NODE=9, ROT NODE=10\n"
+
+
+def _rb_cli(tmp_path, name, inp):
+    p = _w(tmp_path, name, inp)
+    out = tmp_path / ("out_" + name)
+    res = _run_cli(p, out)
+    return res, res.stdout + res.stderr, out
+
+
+def test_rigid_body_com_boundary_em_no_do_corpo_recusado_antes_do_solve(tmp_path):
+    # CCX 2.23: exit 201, "*ERROR in cascade: the DOF corresponding to node 2 in
+    # direction 2 is detected on the dependent side of a MPC and a SPC".
+    inp = RB_CUBE + "*BOUNDARY\n2, 2, 2, 0.\n*STEP\n*STATIC\n*CLOAD\n9, 3, -1.\n*END STEP\n"
+    res, msg, out = _rb_cli(tmp_path, "rb_bnd.inp", inp)
+    assert res.returncode == 2, msg
+    line = [l for l in msg.splitlines() if "*RIGID BODY" in l and "*BOUNDARY" in l]
+    assert line, msg
+    assert "no 2, DOF 2" in line[0], msg
+    assert "passo 1" in line[0], msg
+    assert not list(out.glob("*.vt*"))
+
+
+def test_equation_dependente_em_no_de_rigid_body_recusado_antes_do_solve(tmp_path):
+    # CCX 2.23: exit 201, "*ERROR reading *EQUATION: the DOF corresponding to node 2
+    # in direction 2 is detected on the dependent side of two different MPC's".
+    inp = RB_CUBE + "*EQUATION\n2\n2, 2, 1., 3, 2, -1.\n*STEP\n*STATIC\n*CLOAD\n9, 3, -1.\n*END STEP\n"
+    res, msg, out = _rb_cli(tmp_path, "rb_eq.inp", inp)
+    assert res.returncode == 2, msg
+    eq_line = len(RB_CUBE.splitlines()) + 2
+    line = [l for l in msg.splitlines() if "*EQUATION" in l and "*RIGID BODY" in l]
+    assert line, msg
+    assert "L{0}:".format(eq_line) in line[0], msg
+    assert "no 2, DOF 2" in line[0], msg
+    assert not list(out.glob("*.vt*"))
+
+
+def test_rigid_body_boundary_no_ref_node_e_equation_independente_aceitos(tmp_path):
+    # CCX 2.23 aceita (exit 0): *BOUNDARY no REF NODE.
+    # independente de corpo rigido ja e coberto por 0017/0019; aqui so o REF NODE.
+    inp = RB_CUBE + "*BOUNDARY\n9, 1, 2, 0.\n*STEP\n*STATIC\n*CLOAD\n9, 3, -1.\n*END STEP\n"
+    res, msg, out = _rb_cli(tmp_path, "rb_ok.inp", inp)
+    assert res.returncode == 0, msg

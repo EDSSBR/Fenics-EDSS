@@ -319,6 +319,32 @@ def _assemble_springs(model, n_ext: int, dof_of, coords_of):
     return K_sp, spring1_ground, spring2_cross, n_assembled
 
 
+def _rigid_body_dependent_dofs(model, rb_auto_nodes) -> Dict[Tuple[int, int], int]:
+    """(no, dof 1..3) -> linha do *RIGID BODY, para os nos dependentes de cada corpo.
+
+    REF NODE e ROT NODE (informados ou automaticos) nao sao dependentes.
+    """
+    elsets_up = {k.upper(): v for k, v in model.elsets.items()}
+    nsets_up = {k.upper(): v for k, v in model.nsets.items()}
+    out: Dict[Tuple[int, int], int] = {}
+    for rb, (ref_id, rot_id) in zip(getattr(model, "rigid_bodies", []), rb_auto_nodes):
+        if rb.nset:
+            body = list(nsets_up[rb.nset.upper()])
+        else:
+            body = []
+            for eid in elsets_up[rb.elset.upper()]:
+                el = model.elements.get(eid) or getattr(model, "spring_elements", {}).get(eid)
+                if el:
+                    body.extend(el.nodes)
+        for nid in body:
+            nid = int(nid)
+            if nid == ref_id or nid == rot_id:
+                continue
+            for d in (1, 2, 3):
+                out.setdefault((nid, d), int(rb.line))
+    return out
+
+
 def _collect_constraint_rows(model, step, rb_auto_nodes, dof_of, coords_of):
     """Monta todas as linhas de restricao linear de *EQUATION e *RIGID BODY."""
     eq_rows: List[List[Tuple[int, float]]] = []
@@ -528,6 +554,20 @@ def solve_static_with_constraints(
         (int(eq.line), int(eq.terms[0][0]), int(eq.terms[0][1]))
         for eq in getattr(step, "equations", [])
     ]
+    # Pendencia F2 (defesa em profundidade; o validador ja recusa antes do solve):
+    # DOF de no de *RIGID BODY e dependente de MPC; *BOUNDARY nele ou *EQUATION
+    # com ele como 1o termo sao recusados pelo CCX 2.23 (exit 201).
+    if getattr(model, "rigid_bodies", None):
+        from inp_capabilities import rigid_body_conflict_message
+        rb_dep = _rigid_body_dependent_dofs(model, rb_auto_nodes)
+        for bc in boundary:
+            key = (int(bc.node), int(bc.dof))
+            if key in rb_dep:
+                raise FCProfileError(rigid_body_conflict_message(rb_dep[key], key[0], key[1], "boundary"))
+        for eq in getattr(step, "equations", []):
+            key = (int(eq.terms[0][0]), int(eq.terms[0][1]))
+            if key in rb_dep:
+                raise FCProfileError(rigid_body_conflict_message(rb_dep[key], key[0], key[1], "equation", eq_line=int(eq.line)))
     T, u_0, ind_dofs = build_transformation(n_ext, eq_rows, dirichlet, equation_info=equation_info)
     K_red = (T.T @ K_ext @ T).tocsr()
     f_red = T.T @ (f_ext - K_ext @ u_0)
