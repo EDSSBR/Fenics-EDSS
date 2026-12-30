@@ -1,6 +1,6 @@
 # Fase 6 — Térmica (memorial)
 
-**Branch:** fase6 (worktree /home/valdir/mike-tmp/fenics-f6), criada a partir de dev 1f10178 (Fases 0–4) e rebaseada sobre dev fb4cd44 (Fases 0–5 + F4.1).
+**Branch:** fase6 (worktree /home/valdir/mike-tmp/fenics-f6), criada a partir de dev 1f10178 (Fases 0–4) e rebaseada sobre dev fb4cd44 (Fases 0–5 + F4.1) e depois sobre dev 607bbbb (Fase 7 incluída).
 **Data:** 30/12/2026 (America/Sao_Paulo, UTC-3). **Status:** correções da revisão do Luiz (reprovação de ec9be63) aplicadas; aguardando nova conferência do Luiz. Commits locais, sem push e sem merge.
 **Referência:** CalculiX 2.23 (ubuntu-calculix:condaforge-2.23).
 
@@ -125,6 +125,11 @@ Tolerâncias acima do erro medido (≤ 1,7e-8 mm e ≤ 5e-6 K) e muito abaixo do
 
 - Rebase de fase6 sobre dev fb4cd44. Conflitos em run_from_inp.py, inp_parser.py, inp_capabilities.py e na matriz resolvidos mantendo *FREQUENCY/*BUCKLE da F5 e as cartas térmicas da F6.
 - Suíte no Docker: 307 passaram, 0 falhas.
+- Novo rebase de fase6 sobre dev 607bbbb, que já contém a Fase 7 (dinâmica). Conflitos em run_from_inp.py, inp_parser.py e inp_capabilities.py resolvidos mantendo *DYNAMIC, *MODAL DYNAMIC, *STEADY STATE DYNAMICS e as cartas térmicas.
+- Na integração, o tratamento da F6 de *INITIAL CONDITIONS consumia também TYPE=DISPLACEMENT e TYPE=VELOCITY, e a validação da F6 recusava esses tipos, o que quebrava 0042 (2 falhas). Correção: a F6 trata só TYPE=TEMPERATURE; DISPLACEMENT e VELOCITY seguem para a F7, que os valida (só em dinâmica).
+- Suíte no Docker após esse rebase: 320 passaram, 0 falhas.
+- Regressão contra dev 607bbbb: 0001–0006 e 0008 com passos e arquivos idênticos; 0007 com o mesmo VTU de temperatura (mudam só os campos honrados e os arquivos extras, como já na F6 original). Rodas: ALWHEEL 1.5246356158785555 e RODAGEN 0.35310747627628364, idênticas.
+- Casos do Luiz rerodados após o rebase sobre 607bbbb: mesmos erros contra o CCX da tabela acima (iso_grad 4.986e-9 mm, ortho_grad 1.688e-8 mm, transientes 4.3e-6 a 5.0e-6 K, k(T) C3D8 4.970e-6 K, cp_0.5 4.520e-6 K com saídas cp_0_5_1*).
 - Regressão contra dev fb4cd44: 0001–0006 e 0008 com passos e arquivos idênticos; 0007 com o mesmo VTU de temperatura (mudam só os campos honrados NT, HFL, RFL e os arquivos extras, como já na F6 original). Rodas: ALWHEEL 1.5246356158785555 e RODAGEN 0.35310747627628364, idênticas.
 - 0036, 0037 e 0038 idênticos byte a byte à F6 original; 0033 com deslocamento igual a 4e-16.
 
