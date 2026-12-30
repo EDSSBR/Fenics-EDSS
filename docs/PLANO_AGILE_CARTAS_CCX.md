@@ -132,8 +132,8 @@ Sprints de 2 semanas.
 
 | Fase | Objetivo, cartas e elementos | Status em 30/12/2026 | Aceite específico | Dependências e riscos |
 |---|---|---|---|---|
-| **0** | Validador estrito + `*DENSITY` (D1, D7, D10): lista de cartas, parâmetros, dados e campos de saída permitidos; recusa de todos os itens da seção 5 e de tabelas de temperatura; validação das saídas antes do solve; correção da mensagem do C3D20R; catálogo das 143 cartas; recusa de CFD e eletromagnetismo (D3). | **`*DENSITY` feito.** Validador estrito **pendente**. | Teste de recusa para cada item da seção 5 e para CFD e eletromagnetismo; suíte anterior continua passando; exemplos e rodas mantêm os resultados. | — |
-| **1** | Estática completa: `*DLOAD` GRAV e CENTRIF, `*SURFACE`/`*DSLOAD`, `*AMPLITUDE`, `*INCLUDE`, `*NODE, INPUT=`, `*HEADING`. | **GRAV e CENTRIF feitos.** `*SURFACE`/`*DSLOAD`, `*AMPLITUDE` e `*INCLUDE` **pendentes**. | Casos com peso próprio e força centrífuga (`achtelg`, `achtelc`, `beamd3`, adaptados aos elementos disponíveis); equilíbrio das reações. | Fase 0. |
+| **0** | Validador estrito + `*DENSITY` (D1, D7, D10): lista de cartas, parâmetros, dados e campos de saída permitidos; recusa de todos os itens da seção 5 e de tabelas de temperatura; validação das saídas antes do solve; correção da mensagem do C3D20R; catálogo das 143 cartas; recusa de CFD e eletromagnetismo (D3). | **Concluída** (aprovado com ressalvas pelo Luiz em 30/12/2026; ressalvas corrigidas; memorial em `docs/Fases/FASE_00_validador_density.md`). | Teste de recusa para cada item da seção 5 e para CFD e eletromagnetismo; suíte anterior continua passando; exemplos e rodas mantêm os resultados. | — |
+| **1** | Estática completa: `*DLOAD` GRAV e CENTRIF, `*SURFACE`/`*DSLOAD`, `*AMPLITUDE`, `*INCLUDE`, `*NODE, INPUT=`, `*HEADING`. | **Concluída** (exceto `*NODE, INPUT=`, recusado por D1; aprovado com ressalvas pelo Luiz em 30/12/2026; ressalvas corrigidas; memorial em `docs/Fases/FASE_01_estatica_completa.md`). | Casos com peso próprio e força centrífuga (`achtelg`, `achtelc`, `beamd3`, adaptados aos elementos disponíveis); equilíbrio das reações. | Fase 0. |
 | **2** | Vínculos lineares: `*EQUATION`, `*MPC`, `*RIGID BODY`, molas; `*TIE`, `*COUPLING`, `*KINEMATIC` e `*DISTRIBUTING` depois de `*SURFACE`. | Pendente | `achtel2`, `beamequset`, `beamptied1`, `beamrb`. | Fase 1 (`*SURFACE` para TIE, COUPLING, KINEMATIC e DISTRIBUTING). Risco: reações em graus de liberdade dependentes. |
 | **3** | Sólidos 3D: C3D20, C3D20R, C3D8R, C3D8I, C3D6, C3D15 e malhas mistas. | Pendente | Patch tests por elemento e decks oficiais (`beam20p`, `beamp`). | Fase 0. Riscos: ordenação dos nós, integração reduzida e memória. |
 | **4** | Materiais e sistemas de coordenadas (D10): `*ELASTIC` ORTHO e ANISO, `*ORIENTATION`, `*TRANSFORM`, `*SOLID SECTION, ORIENTATION=`, `*NODE, SYSTEM=`. | Pendente | `aniso`, `beampo1`, `beamptrans`. | Fases 0 e 3. Risco: eixos locais. |
@@ -147,10 +147,10 @@ Sprints de 2 semanas.
 
 ## 7. Próximos passos
 
-1. Implementar o validador estrito da Fase 0, incluindo a recusa das tabelas de temperatura de `*ELASTIC`.
-2. Implementar os itens pendentes da Fase 1: `*SURFACE`/`*DSLOAD`, `*AMPLITUDE` e `*INCLUDE`.
-3. Congelar as referências conforme a seção 10.
-4. Atualizar os documentos defasados.
+1. ~~Implementar o validador estrito da Fase 0, incluindo a recusa das tabelas de temperatura de `*ELASTIC`.~~ *(Concluído em 30/12/2026; aprovado com ressalvas pelo Luiz em 30/12/2026; ressalvas corrigidas.)*
+2. ~~Implementar os itens pendentes da Fase 1: `*SURFACE`/`*DSLOAD`, `*AMPLITUDE` e `*INCLUDE`.~~ *(Concluído em 30/12/2026; aprovado com ressalvas pelo Luiz em 30/12/2026; ressalvas corrigidas.)*
+3. Após o ok do Luiz e commit das Fases 0 e 1, iniciar a **Fase 2** (vínculos lineares) ou **Fase 3** (sólidos 3D, incluindo `C3D20R`).
+4. Congelar as referências conforme a seção 10 e manter os documentos atualizados.
 
 ## 8. Riscos gerais
 

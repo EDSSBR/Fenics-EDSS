@@ -77,7 +77,7 @@ def test_hyper_neo_hooke_e_aceito():
 
 
 @pytest.mark.parametrize("card,frag", [
-    ("*AMPLITUDE, NAME=A\n0, 0\n", "AMPLITUDE nao implementado"),
+    ("*SPRING, ELSET=E\n100.\n", "SPRING nao implementado"),
     ("*TIE, NAME=T\nA, B\n", "TIE nao implementado"),
     ("*CARTAO INVENTADO\n", "nao reconhecido"),
 ])

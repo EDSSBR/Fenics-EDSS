@@ -105,8 +105,16 @@ def apply_pressure_loads(ctx, b, model, step):
     v = ctx.v
     form = None
     for k, p in enumerate(uniq):
+        # Pressao exatamente nula nao contribui para o vetor; o UFL elimina o termo
+        # inteiro e, se todos forem nulos, a forma fica sem espaco de funcao.
+        # As faces ja foram validadas em pressure_facets().
+        if float(p) == 0.0:
+            continue
         term = -float(p) * ufl.dot(n, v) * ds(k + 1)
         form = term if form is None else form + term
+    if form is None:
+        zero["n_faces"] = int(facets.size)
+        return zero
     bp = assemble_vector(fem.form(form))
     bp.ghostUpdate(addv=PETSc.InsertMode.ADD, mode=PETSc.ScatterMode.REVERSE)
     V = ctx.V

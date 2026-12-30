@@ -127,8 +127,8 @@ def _comment_text(line: str) -> Optional[str]:
 
 def detect_units(path: str) -> Dict:
     """Le o .inp e devolve {'system', 'source', 'indications'}; erro se ambiguo."""
-    with open(path, "r", errors="replace") as fh:
-        lines = fh.readlines()
+    from inp_parser import expand_includes
+    lines, _ = expand_includes(path)
     found: List[Tuple[str, str]] = []
     in_heading = False
     i, n = 0, len(lines)
@@ -250,6 +250,8 @@ def convert_model(model, system: str) -> None:
             cl.value *= F
         for dl in st.dloads:
             dl.value *= S
+        for ds in getattr(st, "dsloads", []):
+            ds.value *= S
         for bl in getattr(st, "body_loads", []):
             if bl.kind == "GRAV":
                 bl.magnitude *= A

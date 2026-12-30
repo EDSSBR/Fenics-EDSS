@@ -764,7 +764,7 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
         requested = ["NT"] + [f for r in (rec.requests if rec else []) for f in r.fields if f not in ("NT",)]
     else:
         requested = required_output_fields(rec) if rec else ["U", "S", "PRINCIPAL", "VON_MISES"]
-    check_honored_outputs(requested, honored)
+    check_honored_outputs(requested, honored, profile=profile)
 
     payload = {
         "status": "ok",

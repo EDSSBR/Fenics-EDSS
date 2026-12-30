@@ -13,6 +13,7 @@ Semantica de passos igual a do CalculiX 2.23 (medida em 17/11/2026):
   passo, acrescenta/substitui; OP=NEW remove as condicoes anteriores.
 """
 
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
@@ -65,6 +66,9 @@ class Material:
     hyper_n_lines: int = 0
     hyper_line: int = 0
     has_elastic: bool = False
+    elastic_line: int = 0
+    elastic_n_lines: int = 0
+    elastic_temp_dependent: bool = False
     has_conductivity: bool = False
     # *DENSITY: valor (None = nao informado), linha do cartao, linhas de dados e
     # se ha dependencia de temperatura (mais de uma linha ou coluna de temperatura).
@@ -80,6 +84,7 @@ class BoundaryCondition:
     node: int
     dof: int
     value: float
+    amplitude: Optional[str] = None
 
 
 @dataclass
@@ -87,6 +92,7 @@ class ConcentratedLoad:
     node: int
     dof: int
     value: float
+    amplitude: Optional[str] = None
 
 
 @dataclass
@@ -94,6 +100,38 @@ class SurfaceLoad:
     elset: str
     face: str
     value: float
+    amplitude: Optional[str] = None
+
+
+@dataclass
+class Surface:
+    """*SURFACE, NAME=..., TYPE=ELEMENT|NODE (manual CCX 2.23, 7.129)."""
+    name: str
+    surf_type: str = "ELEMENT"
+    faces: List[Tuple[str, str]] = field(default_factory=list)
+    nodes: List[str] = field(default_factory=list)
+    line: int = 0
+
+
+@dataclass
+class SurfaceDSLoad:
+    """*DSLOAD: pressao aplicada a uma *SURFACE (manual CCX 2.23, 7.45)."""
+    surface: str
+    kind: str
+    value: float
+    amplitude: Optional[str] = None
+    line: int = 0
+
+
+@dataclass
+class Amplitude:
+    """*AMPLITUDE, NAME=..., TIME=STEP TIME|TOTAL TIME, SHIFTX, SHIFTY."""
+    name: str
+    time_mode: str = "STEP TIME"
+    points: List[Tuple[float, float]] = field(default_factory=list)
+    shiftx: float = 0.0
+    shifty: float = 0.0
+    line: int = 0
 
 
 @dataclass
@@ -110,6 +148,7 @@ class BodyLoad:
     direction: Tuple[float, float, float] = (0.0, 0.0, 0.0)
     point: Tuple[float, float, float] = (0.0, 0.0, 0.0)
     elements: List[int] = field(default_factory=list)
+    amplitude: Optional[str] = None
     line: int = 0
 
 
@@ -117,11 +156,13 @@ class BodyLoad:
 class Step:
     loads: List[ConcentratedLoad] = field(default_factory=list)
     dloads: List[SurfaceLoad] = field(default_factory=list)
+    dsloads: List[SurfaceDSLoad] = field(default_factory=list)
     body_loads: List[BodyLoad] = field(default_factory=list)
     boundary: List[BoundaryCondition] = field(default_factory=list)
     boundary_op_new: bool = False
     cload_op_new: bool = False
     dload_op_new: bool = False
+    dsload_op_new: bool = False
     heat_steady: bool = False
     line: int = 0
     nlgeom: bool = False
@@ -151,12 +192,85 @@ class INPModel:
     element_nset_from_node_card: Optional[str] = None
     # *BOUNDARY antes do primeiro *STEP (vale para todos os passos).
     initial_boundary: List[BoundaryCondition] = field(default_factory=list)
+    surfaces: Dict[str, Surface] = field(default_factory=dict)
+    amplitudes: Dict[str, Amplitude] = field(default_factory=dict)
+    includes: List[Dict] = field(default_factory=list)
+    element_lines: Dict[str, int] = field(default_factory=dict)
 
 
 
 def _is_keyword_line(raw: str) -> bool:
     s = raw.strip()
     return s.startswith("*") and not s.startswith("**")
+
+
+def _param_val(header: str, name: str) -> Optional[str]:
+    """Valor de um parametro NAME=VAL no cabecalho de cartao, ou None."""
+    target = name.strip().upper()
+    for p in keyword_params(header):
+        k, eq, v = p.partition("=")
+        if eq and k.strip().upper() == target:
+            return v.strip()
+    return None
+
+
+def eval_amplitude(amp: Amplitude, t: float) -> float:
+    """Interpolacao linear por partes com saturacao nas pontas (tempload.f do CCX 2.23)."""
+    pts = amp.points
+    if not pts:
+        raise FCProfileError("L{0}: *AMPLITUDE '{1}' sem pontos.".format(amp.line, amp.name))
+    if t <= pts[0][0]:
+        return pts[0][1]
+    if t >= pts[-1][0]:
+        return pts[-1][1]
+    for (t0, a0), (t1, a1) in zip(pts, pts[1:]):
+        if t <= t1:
+            if t1 == t0:
+                return a1
+            return a0 + (a1 - a0) * (t - t0) / (t1 - t0)
+    return pts[-1][1]
+
+
+def expand_includes(path: str, _stack: Optional[List[str]] = None) -> Tuple[List[str], List[Dict]]:
+    """Expande *INCLUDE, INPUT=<arq> recursivamente.
+
+    Caminhos relativos sao resolvidos, em todos os niveis, a partir do diretorio
+    do deck raiz (correspondente ao cwd do CalculiX 2.23).
+    """
+    abs_path = os.path.abspath(path)
+    stack = list(_stack) if _stack else []
+    if abs_path in stack:
+        raise FCProfileError("*INCLUDE circular detectado: {0}".format(abs_path))
+    stack.append(abs_path)
+    base_dir = os.path.dirname(stack[0])
+    with open(abs_path, "r", errors="replace") as f:
+        raw_lines = f.readlines()
+    out_lines: List[str] = []
+    includes: List[Dict] = []
+    for idx, raw in enumerate(raw_lines):
+        lineno = idx + 1
+        s = raw.strip()
+        if s.startswith("*") and not s.startswith("**") and normalize_keyword(s) == "INCLUDE":
+            out_lines.append(raw)
+            inc_val = _param_val(s, "INPUT")
+            if not inc_val:
+                raise FCProfileError("L{0}: *INCLUDE sem parametro INPUT=. Cartao: {1}".format(lineno, s))
+            inc_clean = inc_val.strip().strip('"').strip("'")
+            inc_path = inc_clean if os.path.isabs(inc_clean) else os.path.normpath(os.path.join(base_dir, inc_clean))
+            if not os.path.isfile(inc_path):
+                raise FCProfileError(
+                    "L{0}: *INCLUDE arquivo nao encontrado: '{1}' (resolvido: {2}). "
+                    "Incluido por {3}; caminhos relativos partem do diretorio do deck raiz: {4}.".format(
+                        lineno, inc_clean, inc_path, abs_path, base_dir
+                    )
+                )
+            includes.append({"input": inc_clean, "path": inc_path, "from_file": abs_path, "line": lineno})
+            sub_lines, sub_incs = expand_includes(inc_path, stack)
+            out_lines.extend(sub_lines)
+            includes.extend(sub_incs)
+        else:
+            out_lines.append(raw)
+    return out_lines, includes
 
 
 
@@ -300,8 +414,7 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
     profile_fc = (profile or "").strip().lower() == "fc"
 
 
-    with open(path, "r") as f:
-        lines = f.readlines()
+    lines, model.includes = expand_includes(path)
 
     i = 0
     while i < len(lines):
@@ -343,14 +456,31 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 )
             elset_m = re.search(r"ELSET\s*=\s*(\w+)", line, flags=re.IGNORECASE)
             elset_name = elset_m.group(1) if elset_m else None
+            model.element_lines.setdefault(etype, lineno)
+            supported_elem = etype in ("C3D4", "C3D8", "C3D10")
             npe = NODES_PER_ELEMENT.get(etype)
             i += 1
+            if not supported_elem:
+                # Elemento nao suportado (ex.: C3D20R): registra o tipo sem exigir
+                # contagem de nos, para validate_capabilities recusar com "nao implementado".
+                stub_id = None
+                while i < len(lines) and not _is_keyword_line(lines[i]):
+                    raw = lines[i].strip()
+                    if raw and not raw.startswith("**") and stub_id is None:
+                        toks = [p.strip() for p in raw.split(",") if p.strip()]
+                        if toks and toks[0].lstrip("-").isdigit():
+                            stub_id = int(toks[0])
+                    i += 1
+                eid = stub_id if stub_id is not None else -(len(model.elements) + 1)
+                model.elements[eid] = Element(eid, etype, [])
+                if elset_name:
+                    model.elsets.setdefault(elset_name, []).append(eid)
+                continue
             pending: List[int] = []
             while i < len(lines) and not _is_keyword_line(lines[i]):
                 raw = lines[i].strip()
                 if raw and not raw.startswith("**"):
                     pending.extend(int(p) for p in raw.split(",") if p.strip())
-                    # Elemento completo: npe nos + id (ou linha unica se tipo desconhecido).
                     if npe is None or len(pending) >= npe + 1:
                         if npe is not None and len(pending) != npe + 1:
                             raise FCProfileError(
@@ -382,18 +512,30 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
             continue
 
         if key == "ELASTIC" and current_material:
+            mat = model.materials[current_material]
+            mat.elastic_line = lineno
             i += 1
+            rows = []
             while i < len(lines) and not _is_keyword_line(lines[i]):
                 s = lines[i].strip()
                 if s and not s.startswith("**"):
-                    parts = [p.strip() for p in s.split(",")]
-                    if len(parts) >= 2:
-                        model.materials[current_material].E = float(parts[0])
-                        model.materials[current_material].nu = float(parts[1])
-                        model.materials[current_material].has_elastic = True
-                    i += 1
-                    break
+                    rows.append((i + 1, s))
                 i += 1
+            mat.elastic_n_lines += len(rows)
+            if rows:
+                ln, d = rows[0]
+                parts = [x.strip() for x in d.split(",")]
+                if len(parts) >= 2:
+                    try:
+                        mat.E = float(parts[0])
+                        mat.nu = float(parts[1])
+                        mat.has_elastic = True
+                    except ValueError as exc:
+                        raise FCProfileError("L{0}: *ELASTIC com valor invalido: {1}".format(ln, d)) from exc
+                if len([x for x in parts[2:] if x]) > 0:
+                    mat.elastic_temp_dependent = True
+            if len(rows) > 1:
+                mat.elastic_temp_dependent = True
             continue
 
         if key == "HYPERELASTIC" and current_material:
@@ -499,6 +641,114 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
             i += 1
             continue
 
+        if key == "INCLUDE":
+            # O conteudo ja foi expandido por expand_includes(); so avanca o cabecalho.
+            i += 1
+            continue
+
+        if key == "SURFACE":
+            sname = _param_val(line, "NAME")
+            if not sname:
+                raise FCProfileError("L{0}: *SURFACE sem parametro NAME=. Cartao: {1}".format(lineno, line))
+            stype = (_param_val(line, "TYPE") or "ELEMENT").strip().upper()
+            if stype not in ("ELEMENT", "NODE"):
+                raise FCProfileError(
+                    "L{0}: *SURFACE TYPE={1} nao suportado (use ELEMENT ou NODE).".format(lineno, stype)
+                )
+            skey = sname.upper()
+            if skey in model.surfaces:
+                surf = model.surfaces[skey]
+                if surf.surf_type != stype:
+                    raise FCProfileError(
+                        "L{0}: *SURFACE '{1}' mistura TYPE={2} e TYPE={3}.".format(
+                            lineno, sname, surf.surf_type, stype
+                        )
+                    )
+            else:
+                surf = Surface(name=sname, surf_type=stype, line=lineno)
+                model.surfaces[skey] = surf
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    parts = [p.strip() for p in raw.split(",") if p.strip()]
+                    if stype == "ELEMENT":
+                        if len(parts) < 2:
+                            raise FCProfileError(
+                                "L{0}: *SURFACE (TYPE=ELEMENT) espera 'elemento|ELSET, Sx'. Linha: {1}".format(
+                                    i + 1, raw
+                                )
+                            )
+                        surf.faces.append((parts[0], parts[1].upper()))
+                    else:
+                        surf.nodes.append(parts[0])
+                i += 1
+            continue
+
+        if key == "AMPLITUDE":
+            aname = _param_val(line, "NAME")
+            if not aname:
+                raise FCProfileError("L{0}: *AMPLITUDE sem parametro NAME=. Cartao: {1}".format(lineno, line))
+            tmode = (_param_val(line, "TIME") or "STEP TIME").strip().upper()
+            tmode = " ".join(tmode.split())
+            sx_s = _param_val(line, "SHIFTX")
+            sy_s = _param_val(line, "SHIFTY")
+            try:
+                sx = float(sx_s) if sx_s is not None else 0.0
+                sy = float(sy_s) if sy_s is not None else 0.0
+            except ValueError as exc:
+                raise FCProfileError("L{0}: *AMPLITUDE SHIFTX/SHIFTY invalido: {1}".format(lineno, line)) from exc
+            i += 1
+            nums: List[float] = []
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    toks = [p.strip() for p in raw.split(",") if p.strip()]
+                    try:
+                        nums.extend(float(x) for x in toks)
+                    except ValueError as exc:
+                        raise FCProfileError("L{0}: *AMPLITUDE com valor invalido: {1}".format(i + 1, raw)) from exc
+                i += 1
+            if not nums or len(nums) % 2 != 0:
+                raise FCProfileError(
+                    "L{0}: *AMPLITUDE '{1}' deve informar pares (tempo, amplitude).".format(lineno, aname)
+                )
+            pts = [(nums[k] + sx, nums[k + 1] + sy) for k in range(0, len(nums), 2)]
+            for k in range(1, len(pts)):
+                if pts[k][0] < pts[k - 1][0]:
+                    raise FCProfileError(
+                        "L{0}: *AMPLITUDE '{1}' com tempos fora de ordem ({2} < {3}).".format(
+                            lineno, aname, pts[k][0], pts[k - 1][0]
+                        )
+                    )
+            model.amplitudes[aname.upper()] = Amplitude(aname, tmode, pts, sx, sy, lineno)
+            continue
+
+        if key == "DSLOAD":
+            if current_step is None:
+                raise FCProfileError(
+                    "L{0}: *DSLOAD fora de *STEP (o CalculiX exige cargas dentro do passo).".format(lineno)
+                )
+            if _op_new(line):
+                current_step.dsload_op_new = True
+            amp_name = _param_val(line, "AMPLITUDE")
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                parts = [p.strip() for p in raw.split(",")]
+                if len(parts) >= 3 and not raw.startswith("**"):
+                    sname = parts[0]
+                    kind = parts[1].upper()
+                    try:
+                        value = float(parts[2])
+                    except ValueError as exc:
+                        raise FCProfileError(
+                            "L{0}: *DSLOAD com valor invalido: {1}".format(i + 1, raw)
+                        ) from exc
+                    current_step.dsloads.append(SurfaceDSLoad(sname, kind, value, amplitude=amp_name, line=i + 1))
+                i += 1
+            continue
+
         if key == "DLOAD":
             if current_step is None:
                 raise FCProfileError(
@@ -506,6 +756,7 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 )
             if _op_new(line):
                 current_step.dload_op_new = True
+            amp_name = _param_val(line, "AMPLITUDE")
             i += 1
             while i < len(lines) and not _is_keyword_line(lines[i]):
                 raw = lines[i].strip()
@@ -514,7 +765,9 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                     elset = parts[0]
                     face = parts[1].upper()
                     if face in ("GRAV", "CENTRIF"):
-                        current_step.body_loads.append(_parse_body_load(parts, face, i + 1, raw))
+                        bl = _parse_body_load(parts, face, i + 1, raw)
+                        bl.amplitude = amp_name
+                        current_step.body_loads.append(bl)
                         i += 1
                         continue
                     try:
@@ -523,7 +776,7 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                         raise FCProfileError(
                             "L{0}: *DLOAD com valor invalido: {1}".format(i + 1, lines[i].strip())
                         ) from exc
-                    current_step.dloads.append(SurfaceLoad(elset, face, value))
+                    current_step.dloads.append(SurfaceLoad(elset, face, value, amplitude=amp_name))
                 i += 1
             continue
 
@@ -533,9 +786,17 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
             continue
 
         if key == "BOUNDARY":
+            if current_step is None:
+                for prm in keyword_params(line):
+                    if prm.partition("=")[0].strip().upper() == "AMPLITUDE":
+                        raise FCProfileError(
+                            "L{0}: *BOUNDARY parametro {1} fora de *STEP nao implementado; "
+                            "use AMPLITUDE= somente dentro de *STEP. Cartao: {2}".format(lineno, prm, line)
+                        )
             bc_target_list = current_step.boundary if current_step is not None else model.initial_boundary
             if current_step is not None and _op_new(line):
                 current_step.boundary_op_new = True
+            bc_amp = _param_val(line, "AMPLITUDE")
             i += 1
             while i < len(lines) and not _is_keyword_line(lines[i]):
                 raw_parts = [p.strip() for p in lines[i].split(",")]
@@ -573,7 +834,7 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                     nodes_to_apply = _set_targets(model, target, i + 1, "BOUNDARY")
                     for nid in nodes_to_apply:
                         for dof in range(dof_start, dof_end + 1):
-                            bc = BoundaryCondition(nid, dof, value)
+                            bc = BoundaryCondition(nid, dof, value, amplitude=bc_amp)
                             model.boundary.append(bc)
                             bc_target_list.append(bc)
                 i += 1
@@ -660,6 +921,7 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 )
             if _op_new(line):
                 current_step.cload_op_new = True
+            cl_amp = _param_val(line, "AMPLITUDE")
             i += 1
             while i < len(lines) and not _is_keyword_line(lines[i]):
                 parts = [p.strip() for p in lines[i].split(",")]
@@ -672,7 +934,7 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                             "L{0}: *CLOAD invalido (no|NSET, dof, valor): {1}".format(i + 1, lines[i].strip())
                         ) from exc
                     for node in _set_targets(model, parts[0], i + 1, "CLOAD"):
-                        current_step.loads.append(ConcentratedLoad(node, dof, value))
+                        current_step.loads.append(ConcentratedLoad(node, dof, value, amplitude=cl_amp))
                 i += 1
             continue
 
@@ -930,26 +1192,79 @@ def effective_steps(model: INPModel) -> List[Step]:
             raise FCProfileError("*DLOAD referencia ELSET inexistente: {0}".format(ref))
         return [int(e) for e in ids]
 
+    amps_up = {name.upper(): amp for name, amp in model.amplitudes.items()}
+    surfs_up = {name.upper(): sf for name, sf in model.surfaces.items()}
+
+    def _amp_eval(amp_name: Optional[str], step_period: float, total_time: float) -> Tuple[float, Optional[str]]:
+        if not amp_name:
+            return 1.0, None
+        amp = amps_up.get(amp_name.upper())
+        if amp is None:
+            raise FCProfileError("*AMPLITUDE '{0}' referenciada mas nao definida no .inp.".format(amp_name))
+        reftime = total_time if amp.time_mode == "TOTAL TIME" else step_period
+        val = eval_amplitude(amp, reftime)
+        return val, (amp.name if amp.time_mode == "TOTAL TIME" else None)
+
+    def _dsload_to_face_loads(ds: SurfaceDSLoad) -> List[Tuple[int, str, float, Optional[str]]]:
+        sf = surfs_up.get(ds.surface.upper())
+        if sf is None:
+            raise FCProfileError("L{0}: *DSLOAD referencia *SURFACE inexistente: '{1}'.".format(ds.line, ds.surface))
+        if sf.surf_type != "ELEMENT":
+            raise FCProfileError(
+                "L{0}: *DSLOAD exige *SURFACE TYPE=ELEMENT (superficie '{1}' e TYPE={2}).".format(
+                    ds.line, ds.surface, sf.surf_type
+                )
+            )
+        out_f: List[Tuple[int, str, float, Optional[str]]] = []
+        for target, flabel in sf.faces:
+            fl = flabel.upper()
+            if not (fl.startswith("S") and fl[1:].isdigit() and int(fl[1:]) in range(1, 7)):
+                raise FCProfileError(
+                    "L{0}: *SURFACE '{1}' com face '{2}' nao suportada para *DSLOAD (esperado S1..S6).".format(
+                        sf.line, sf.name, flabel
+                    )
+                )
+            pface = "P" + fl[1:]
+            for eid in _dload_elements(target):
+                out_f.append((eid, pface, ds.value, ds.amplitude))
+        return out_f
+
     out: List[Step] = []
-    bc_state: Dict[Tuple[int, int], float] = {}
+    # Cada estado guarda (valor_ref_ou_efetivo, amp_total_time_ou_None).
+    bc_state: Dict[Tuple[int, int], Tuple[float, Optional[str]]] = {}
     for bc in model.initial_boundary:
-        bc_state[(bc.node, bc.dof)] = bc.value
-    cl_state: Dict[Tuple[int, int], float] = {}
-    dl_state: Dict[Tuple[int, str], float] = {}
-    body_state: List[BodyLoad] = []
+        bc_state[(bc.node, bc.dof)] = (bc.value, bc.amplitude)
+    cl_state: Dict[Tuple[int, int], Tuple[float, Optional[str]]] = {}
+    dl_state: Dict[Tuple[int, str], Tuple[float, Optional[str]]] = {}
+    body_state: List[Tuple[BodyLoad, Optional[str]]] = []
+    total_time = 0.0
     for step in model.steps:
+        inc = list(step.static_increments or [])
+        period = inc[1] if len(inc) >= 2 and inc[1] > 0 else 1.0
+        total_time += period
+
         if step.boundary_op_new:
             bc_state = {}
         for bc in step.boundary:
-            bc_state[(bc.node, bc.dof)] = bc.value
+            fac, keep_amp = _amp_eval(bc.amplitude, period, total_time)
+            bc_state[(bc.node, bc.dof)] = (bc.value if keep_amp else bc.value * fac, keep_amp)
+
         if step.cload_op_new:
             cl_state = {}
-        this_cl: Dict[Tuple[int, int], float] = {}
+        this_cl: Dict[Tuple[int, int], Tuple[float, Optional[str]]] = {}
         for cl in step.loads:
             key = (cl.node, cl.dof)
-            this_cl[key] = this_cl.get(key, 0.0) + cl.value
+            fac, keep_amp = _amp_eval(cl.amplitude, period, total_time)
+            prev_v, prev_a = this_cl.get(key, (0.0, None))
+            if keep_amp and (prev_v == 0.0 or prev_a == keep_amp):
+                this_cl[key] = (prev_v + cl.value, keep_amp)
+            else:
+                # Se mistura amplitudes diferentes no mesmo no/dof dentro do passo, soma valores efetivos.
+                eff_prev = prev_v * _amp_eval(prev_a, period, total_time)[0] if prev_a else prev_v
+                this_cl[key] = (eff_prev + cl.value * fac, None)
         cl_state.update(this_cl)
-        if step.dload_op_new:
+
+        if step.dload_op_new or step.dsload_op_new:
             dl_state = {}
             body_state = []
         # Cargas de corpo: por (alvo como escrito, tipo, direcao/eixo), como bodyadd.f
@@ -957,8 +1272,9 @@ def effective_steps(model: INPModel) -> List[Step]:
         touched = set()
         for bl in step.body_loads:
             ids = _dload_elements(bl.target)
+            fac, keep_amp = _amp_eval(bl.amplitude, period, total_time)
             hit = None
-            for k, old in enumerate(body_state):
+            for k, (old, _oa) in enumerate(body_state):
                 if old.target.upper() != bl.target.upper() or old.kind != bl.kind:
                     continue
                 if bl.kind == "GRAV" and abs(sum(x * y for x, y in zip(old.direction, bl.direction)) - 1.0) > 1e-10:
@@ -968,25 +1284,68 @@ def effective_steps(model: INPModel) -> List[Step]:
                 hit = k
                 break
             if hit is None:
-                nb = BodyLoad(bl.target, bl.kind, bl.magnitude, bl.direction, bl.point, ids, bl.line)
-                body_state.append(nb)
+                nb = BodyLoad(bl.target, bl.kind, bl.magnitude if keep_amp else bl.magnitude * fac,
+                              bl.direction, bl.point, ids, bl.amplitude, bl.line)
+                body_state.append((nb, keep_amp))
                 touched.add(id(nb))
-            elif id(body_state[hit]) in touched:
-                body_state[hit].magnitude += bl.magnitude
+            elif id(body_state[hit][0]) in touched:
+                old_b, old_a = body_state[hit]
+                if keep_amp and old_a == keep_amp:
+                    old_b.magnitude += bl.magnitude
+                else:
+                    eff_old = old_b.magnitude * _amp_eval(old_a, period, total_time)[0] if old_a else old_b.magnitude
+                    old_b.magnitude = eff_old + bl.magnitude * fac
+                    body_state[hit] = (old_b, None)
             else:
-                nb = BodyLoad(bl.target, bl.kind, bl.magnitude, bl.direction, bl.point, ids, bl.line)
-                body_state[hit] = nb
+                nb = BodyLoad(bl.target, bl.kind, bl.magnitude if keep_amp else bl.magnitude * fac,
+                              bl.direction, bl.point, ids, bl.amplitude, bl.line)
+                body_state[hit] = (nb, keep_amp)
                 touched.add(id(nb))
-        this_dl: Dict[Tuple[int, str], float] = {}
+
+        this_dl: Dict[Tuple[int, str], Tuple[float, Optional[str]]] = {}
         for dl in step.dloads:
+            fac, keep_amp = _amp_eval(dl.amplitude, period, total_time)
             for eid in _dload_elements(dl.elset):
                 key = (eid, dl.face)
-                this_dl[key] = this_dl.get(key, 0.0) + dl.value
+                prev_v, prev_a = this_dl.get(key, (0.0, None))
+                if keep_amp and (prev_v == 0.0 or prev_a == keep_amp):
+                    this_dl[key] = (prev_v + dl.value, keep_amp)
+                else:
+                    eff_prev = prev_v * _amp_eval(prev_a, period, total_time)[0] if prev_a else prev_v
+                    this_dl[key] = (eff_prev + dl.value * fac, None)
+        for ds in step.dsloads:
+            for eid, pface, val, amp_n in _dsload_to_face_loads(ds):
+                fac, keep_amp = _amp_eval(amp_n, period, total_time)
+                key = (eid, pface)
+                prev_v, prev_a = this_dl.get(key, (0.0, None))
+                if keep_amp and (prev_v == 0.0 or prev_a == keep_amp):
+                    this_dl[key] = (prev_v + val, keep_amp)
+                else:
+                    eff_prev = prev_v * _amp_eval(prev_a, period, total_time)[0] if prev_a else prev_v
+                    this_dl[key] = (eff_prev + val * fac, None)
         dl_state.update(this_dl)
+
+        eff_loads = [
+            ConcentratedLoad(n, d, v * _amp_eval(a, period, total_time)[0] if a else v)
+            for (n, d), (v, a) in cl_state.items()
+        ]
+        eff_dloads = [
+            SurfaceLoad(str(e), f, v * _amp_eval(a, period, total_time)[0] if a else v)
+            for (e, f), (v, a) in sorted(dl_state.items())
+        ]
+        eff_bcs = [
+            BoundaryCondition(n, d, v * _amp_eval(a, period, total_time)[0] if a else v)
+            for (n, d), (v, a) in bc_state.items()
+        ]
+        eff_body = [
+            BodyLoad(bl.target, bl.kind, bl.magnitude * _amp_eval(a, period, total_time)[0] if a else bl.magnitude,
+                     bl.direction, bl.point, list(bl.elements), bl.amplitude, bl.line)
+            for bl, a in body_state
+        ]
         eff = Step(
-            loads=[ConcentratedLoad(n, d, v) for (n, d), v in cl_state.items()],
-            dloads=[SurfaceLoad(str(e), f, v) for (e, f), v in sorted(dl_state.items())],
-            boundary=[BoundaryCondition(n, d, v) for (n, d), v in bc_state.items()],
+            loads=eff_loads,
+            dloads=eff_dloads,
+            boundary=eff_bcs,
             nlgeom=step.nlgeom,
             analysis_type=step.analysis_type,
             static_increments=step.static_increments,
@@ -997,7 +1356,7 @@ def effective_steps(model: INPModel) -> List[Step]:
             heat_steady=step.heat_steady,
             line=step.line,
         )
-        eff.body_loads = _effective_body(body_state)
+        eff.body_loads = eff_body
         out.append(eff)
     return out
 

@@ -16,8 +16,8 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*ELEMENT` | parcial (C3D4/C3D8/C3D10) | 3 (sólidos), 10 (cascas/vigas) | 0001 - Beam_2elem; C3D20R: 0027 - ELEMENT_C3D20R_beam20p |
 | `*NSET` | parcial | existente | 0006 - Beam_nset |
 | `*ELSET` | parcial | existente | 0002 - Beam_dload |
-| `*SURFACE` | recusada | 1 | 0013 - SURFACE_oneel20df2 |
-| `*INCLUDE` | recusada | 1 | 0016 - INCLUDE_opt3 |
+| `*SURFACE` | suportada (`ELEMENT` e `NODE`, extensível) | 1 (concluída) | 0013 - SURFACE_oneel20df2 |
+| `*INCLUDE` | suportada (`INPUT=`, relativo e aninhado) | 1 (concluída) | 0016 - INCLUDE_opt3 |
 | `*ORIENTATION` | recusada | 4 | 0028 - ORIENTATION_c3d6 |
 | `*TRANSFORM` | recusada | 4 | 0029 - TRANSFORM_beamptrans |
 | `*DISTRIBUTION` | recusada | 4 | 0030 - DISTRIBUTION_beampo4 |
@@ -31,8 +31,8 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*MATERIAL` | suportada/parcial | existente | 0001 - Beam_2elem |
 | `*ELASTIC` | parcial (só isotrópico) | existente; anisotrópico em 4 | 0031 - ELASTIC_ANISO_aniso |
 | `*HYPERELASTIC` | parcial (só NEO HOOKE) | existente; Ogden em 8 | 0003 - Beam_hyper; Ogden: 0052 - HYPERELASTIC_OGDEN_beamog |
-| `*DENSITY` | ignorada hoje (D1); D7 em implementação | 0 | 0011 - DENSITY_achtelg |
-| `*EXPANSION` | ignorada hoje (D1) | 6 | 0033 - EXPANSION_beam8t |
+| `*DENSITY` | suportada (constante; D7 água se ausente; tabela T recusada) | 0 (concluída) | 0011 - DENSITY_achtelg |
+| `*EXPANSION` | condicional (D1: aceita só sem física térmica; recusada com térmica) | 0 / 6 | 0033 - EXPANSION_beam8t |
 | `*PLASTIC` | recusada | 8 | 0048 - PLASTIC_anipla2 |
 | `*CYCLIC HARDENING` | recusada | 8 | 0054 - CYCLIC_HARDENING_beampik |
 | `*RATE DEPENDENT` | recusada | 8 | 0055 - RATE_DEPENDENT_beam8pjc |
@@ -128,9 +128,9 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
 | `*CLOAD` | parcial | existente | 0001 - Beam_2elem |
-| `*DLOAD` | parcial (só pressão P1..P6 sem NLGEOM) | existente (pressão); GRAV/CENTRIF em 1; seguidora em 8 | 0012 - DLOAD_achtelc |
-| `*DSLOAD` | recusada | 1 | 0014 - DSLOAD_beamd3 |
-| `*AMPLITUDE` | recusada | 1 | 0015 - AMPLITUDE_FRICTION_friction3 |
+| `*DLOAD` | parcial (`P1..P6`, `GRAV`, `CENTRIF` + `AMPLITUDE` sem NLGEOM) | 1 (concluída); seguidora em 8 | 0012 - DLOAD_achtelc |
+| `*DSLOAD` | parcial (pressão `P` em superfície `ELEMENT` + `OP`/`AMPLITUDE`, sem NLGEOM) | 1 (concluída); seguidora em 8 | 0014 - DSLOAD_beamd3 |
+| `*AMPLITUDE` | suportada em estática linear (`STEP TIME`/`TOTAL TIME`, `SHIFTX`/`SHIFTY`) | 1 (concluída); NLGEOM em 8 | 0015 - AMPLITUDE_FRICTION_friction3 |
 | `*TEMPERATURE` | recusada | 6 | 0033 - EXPANSION_beam8t |
 | `*INITIAL CONDITIONS` | recusada | 6 | 0034 - INITIAL_CONDITIONS_INITIAL_STRAIN_INCREASE_inistrain2 |
 | `*CFLUX` | recusada | 6 | 0037 - CFLUX_oneel20cf |
@@ -162,8 +162,8 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
-| `*HEADING` | ignorada hoje (D1) | 0 | 0011 - DENSITY_achtelg |
-| `*PHYSICAL CONSTANTS` | ignorada hoje (D1) | 6 | 0039 - RADIATE_oneel8ra |
+| `*HEADING` | suportada (texto + detecção de unidades D8) | 0 (concluída) | 0011 - DENSITY_achtelg |
+| `*PHYSICAL CONSTANTS` | condicional (D1: aceita só sem radiação/convecção/CFD) | 0 / 6 | 0039 - RADIATE_oneel8ra |
 | `*CONTROLS` | recusada | 8 | 0049 - CONTROLS_GAP_CONDUCTANCE_contact7 |
 | `*TIME POINTS` | recusada | 8 | 0050 - TIME_POINTS_beamnlptp |
 | `*RESTART` | recusada | 11 | 0085 - RESTART_beamwrite |

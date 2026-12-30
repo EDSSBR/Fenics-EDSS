@@ -246,11 +246,12 @@ def required_output_fields(record: FCParseRecord) -> List[str]:
     return fields
 
 
-def check_honored_outputs(requested: Sequence[str], honored: Sequence[str]) -> None:
+def check_honored_outputs(requested: Sequence[str], honored: Sequence[str], profile: Optional[str] = None) -> None:
     missing = [f for f in requested if f not in set(honored)]
     if missing:
+        prefix = "Perfil FC recusa a run" if (profile or "").strip().lower() == "fc" else "FenicsEDSS recusa a run"
         raise FCProfileError(
-            "Perfil FC recusa a run: pedidos de saida nao honrados: "
+            prefix + ": pedidos de saida nao honrados: "
             + ", ".join(missing)
             + ". Nao basta o parser aceitar o .inp."
         )
