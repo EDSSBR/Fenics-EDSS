@@ -365,8 +365,10 @@ def _collect_constraint_rows(model, step, rb_auto_nodes, dof_of, coords_of):
 def _solve_reduced_petsc(K_red: sparse.csr_matrix, f_red: np.ndarray, solver_used: str, rtol: float, debug: int):
     """Resolve K_red u_ind = f_red via PETSc KSP (LU ou CG+GAMG)."""
     from petsc4py import PETSc
+    from job_io import mark_solver_started
 
     n_ind = K_red.shape[0]
+    mark_solver_started()
     if n_ind == 0:
         return np.zeros(0, dtype=np.float64), {
             "type": solver_used, "iterations": 0, "converged_reason": 4,

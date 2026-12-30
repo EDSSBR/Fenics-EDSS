@@ -232,9 +232,11 @@ def solve_linear(A, b, uh, V, *, solver: str = SOLVER_LU, rtol: float = DEFAULT_
                  near_nullspace: str = "elastic") -> Dict[str, Any]:
     """Resolve A u = b. LU padrao; cg-gamg opt-in. Sem fallback."""
     from petsc4py import PETSc
+    from job_io import mark_solver_started
 
     kind = normalize_solver(solver)
     rtol = normalize_rtol(rtol, kind)
+    mark_solver_started()
     ksp = PETSc.KSP().create(V.mesh.comm)
     history: List[Dict[str, Any]] = []
     ns_refs = None  # retido ate o fim do solve (near-nullspace Vecs)

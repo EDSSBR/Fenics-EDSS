@@ -185,90 +185,21 @@ def build_wedge6_mesh(model, debug: int = 0):
     return domain, node_map
 
 
-# C3D15: no local CCX (base 0) -> indice do ponto no Lagrange P2 do prisma (Basix).
-# Cantos 1..6 = vertices 0..5; meios de aresta na ordem das arestas do Basix:
-# (0,1) (0,2) (0,3) (1,2) (1,4) (2,5) (3,4) (3,5) (4,5)
-CCX15_TO_P2 = [0, 1, 2, 3, 4, 5, 6, 9, 7, 12, 14, 13, 8, 10, 11]
-# Faces quadrilaterais do prisma (Basix): face -> (cantos, meios de aresta em indices P2)
-P2_QUAD_FACES = {
-    15: ((0, 1, 3, 4), (6, 8, 10, 12)),
-    16: ((0, 2, 3, 5), (7, 8, 11, 13)),
-    17: ((1, 2, 4, 5), (9, 10, 11, 14)),
-}
+# CalculiX 2.23, manual 6.2.9; gauss.f: gauss3d7 e weight3d7; e_c3d.f: C3D6.
+# Coordenadas do CCX (xi, eta, zeta), zeta de -1 a 1.
+CCX_C3D6_POINTS = (
+    (0.333333333333333, 0.333333333333333, -0.577350269189626),
+    (0.333333333333333, 0.333333333333333,  0.577350269189626),
+)
+CCX_C3D6_WEIGHTS = (0.5, 0.5)
 
 
-def wedge15_displacement_element():
-    """Prisma quadratico serendipity de 15 nos (C3D15), DOFs nodais, 3 componentes."""
-    import basix
-    from basix.ufl import custom_element, blocked_element
+def wedge6_quadrature_metadata():
+    """Regra de 2 pontos do C3D6 do CalculiX no prisma de referencia do Basix.
 
-    if "w15" in _CACHE:
-        return _CACHE["w15"]
-    e = basix.create_element(basix.ElementFamily.P, basix.CellType.prism, 2)
-    # T (18 x 15): valor dos 18 DOFs P2 em funcao dos 15 DOFs nodais (ordem Basix 0..14).
-    T = np.zeros((18, 15))
-    for i in range(15):
-        T[i, i] = 1.0
-    for fc, (corners, mids) in P2_QUAD_FACES.items():
-        for c in corners:
-            T[fc, c] = -0.25
-        for m in mids:
-            T[fc, m] = 0.5
-    W = T.T @ e.wcoeffs
-    x = [[np.array(a, dtype=np.float64, copy=True) for a in row] for row in e.x]
-    M = [[np.array(a, dtype=np.float64, copy=True) for a in row] for row in e.M]
-    for fi in range(len(x[2])):
-        x[2][fi] = np.zeros((0, 3), dtype=np.float64)
-        M[2][fi] = np.zeros((0, 1, 0, 1), dtype=np.float64)
-    ce = custom_element(e.cell_type, [], W, x, M, 0, e.map_type, e.sobolev_space,
-                        False, 1, 2, e.polyset_type)
-    _CACHE["w15"] = blocked_element(ce, (3,))
-    return _CACHE["w15"]
-
-
-def build_wedge15_mesh(model, debug: int = 0):
-    """Malha DOLFINx para C3D15: geometria P2 do prisma (18 pontos), centros das faces
-    quadrilaterais pela interpolacao serendipity de 15 nos, compartilhados entre vizinhos."""
-    import basix.ufl
-    import ufl
-    from mpi4py import MPI
-    from dolfinx import mesh
-
-    node_ids = sorted(model.nodes.keys())
-    node_map = {nid: i for i, nid in enumerate(node_ids)}
-    coords = np.array([[model.nodes[nid].x, model.nodes[nid].y, model.nodes[nid].z]
-                       for nid in node_ids], dtype=np.float64)
-    geom_coords: List[np.ndarray] = [c for c in coords]
-    face_center: Dict[Tuple[int, ...], int] = {}
-    cells = []
-    used = set()
-    for el in model.elements.values():
-        if el.type.upper() != "C3D15":
-            raise ValueError("Elementos mistos nao suportados ({0} vs C3D15)".format(el.type))
-        if len(el.nodes) != 15:
-            raise ValueError("Elemento {0} C3D15 com {1} nos (esperado 15).".format(el.id, len(el.nodes)))
-        try:
-            idx = [node_map[n] for n in el.nodes]
-        except KeyError as exc:
-            raise ValueError("Elemento {0} referencia no inexistente: {1}".format(el.id, exc)) from exc
-        used.update(idx)
-        cell = [-1] * 18
-        for k in range(15):
-            cell[CCX15_TO_P2[k]] = idx[k]
-        for fc, (corners, mids) in P2_QUAD_FACES.items():
-            key = tuple(sorted(cell[c] for c in corners))
-            if key not in face_center:
-                val = -0.25 * sum(coords[cell[c]] for c in corners) + 0.5 * sum(coords[cell[m]] for m in mids)
-                face_center[key] = len(geom_coords)
-                geom_coords.append(np.asarray(val, dtype=np.float64))
-            cell[fc] = face_center[key]
-        cells.append(cell)
-    gcoords = np.asarray(geom_coords, dtype=np.float64)
-    keep = sorted(used) + list(range(len(coords), len(gcoords)))
-    remap = -np.ones(len(gcoords), dtype=np.int64)
-    remap[keep] = np.arange(len(keep))
-    gcoords = gcoords[keep]
-    cells = remap[np.asarray(cells, dtype=np.int64)]
-    coord_element = basix.ufl.element("Lagrange", "prism", 2, shape=(3,))
-    domain = mesh.create_mesh(MPI.COMM_WORLD, cells, ufl.Mesh(coord_element), gcoords)
-    return domain, node_map
+    O prisma do CCX tem zeta em [-1, 1] e volume de referencia 1; o do Basix tem
+    z em [0, 1] e volume 0.5. Conversao: z = (zeta + 1) / 2, peso = peso_CCX / 2.
+    """
+    pts = np.array([[xi, et, (ze + 1.0) / 2.0] for xi, et, ze in CCX_C3D6_POINTS], dtype=np.float64)
+    wts = np.array([w / 2.0 for w in CCX_C3D6_WEIGHTS], dtype=np.float64)
+    return {"quadrature_rule": "custom", "quadrature_points": pts, "quadrature_weights": wts}

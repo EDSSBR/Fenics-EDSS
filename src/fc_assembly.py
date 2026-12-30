@@ -213,7 +213,7 @@ def inp_element_to_cell(domain, model, nid_to_geom: Dict[int, int]) -> Dict[int,
     ncells = int(domain.topology.index_map(dim).size_local)
     key_to_cell: Dict[Tuple[int, ...], int] = {}
     first_el = next(iter(model.elements.values())) if model.elements else None
-    hex20 = first_el is not None and first_el.type.upper() in ("C3D15", "C3D20", "C3D20R")
+    hex20 = first_el is not None and first_el.type.upper() in ("C3D20", "C3D20R")
     if hex20:
         # Fase 3: a geometria P2 tem 27 pontos por celula; a celula e identificada
         # pelos seus 8 vertices topologicos (cantos), via entities_to_geometry.

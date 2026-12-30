@@ -344,6 +344,30 @@ def file_sha256(path: str) -> str:
     return digest.hexdigest()
 
 
+_SOLVER_TRACKING: Dict[str, Any] = {"started": False, "output_dir": None, "status": None}
+
+
+def reset_solver_tracking(output_dir=None, status=None) -> None:
+    _SOLVER_TRACKING.update(started=False, output_dir=output_dir, status=status)
+
+
+def mark_solver_started() -> None:
+    """Registra que a execucao entrou no solver numerico."""
+    if _SOLVER_TRACKING["started"]:
+        return
+    _SOLVER_TRACKING["started"] = True
+    out = _SOLVER_TRACKING["output_dir"]
+    status = _SOLVER_TRACKING["status"]
+    if out is not None and status is not None:
+        current = dict(status)
+        current["solver_run"] = True
+        write_run_status(out, current)
+
+
+def solver_was_started() -> bool:
+    return bool(_SOLVER_TRACKING["started"])
+
+
 def write_run_status(output_dir: str, payload: Dict[str, Any]) -> str:
     """Grava run_status.json. Sucesso so quando status=ok e run_id casa com o manifesto."""
     directory = os.path.abspath(output_dir)

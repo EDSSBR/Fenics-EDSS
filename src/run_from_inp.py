@@ -36,6 +36,7 @@ from job_io import (
     step_output_base,
     write_run_manifest,
     write_run_status,
+    solver_was_started,
     write_vtk_function,
     verify_run_artifacts,
 )
@@ -133,8 +134,16 @@ def build_mesh_from_inp(model, debug=0):
     return domain, node_map
 
 
+def _refuse_c3d15(model):
+    """C3D15 continua recusado (D1); o validador explica a recusa antes de qualquer despacho."""
+    if any(el.type.upper() == "C3D15" for el in model.elements.values()):
+        validate_capabilities(model)
+        raise FCProfileError("C3D15 nao implementado.")
+
+
 def build_mesh_dispatch(model, debug=0):
     """Malha DOLFINx; C3D20/C3D20R (Fase 3) usam geometria P2 com mapa serendipity."""
+    _refuse_c3d15(model)
     first_el = next(iter(model.elements.values())) if model.elements else None
     if first_el is not None and first_el.type.upper() in ("C3D20", "C3D20R"):
         from fc_solids3d import build_hex20_mesh
@@ -142,22 +151,25 @@ def build_mesh_dispatch(model, debug=0):
     if first_el is not None and first_el.type.upper() == "C3D6":
         from fc_solids3d import build_wedge6_mesh
         return build_wedge6_mesh(model, debug=debug)
-    if first_el is not None and first_el.type.upper() == "C3D15":
-        from fc_solids3d import build_wedge15_mesh
-        return build_wedge15_mesh(model, debug=debug)
     return build_mesh_from_inp(model, debug=debug)
 
 
-CCX_QUADRATURE_DEGREE = {"C3D8": 2, "C3D10": 2, "C3D20": 4, "C3D20R": 2, "C3D6": 2, "C3D15": 4}
+CCX_QUADRATURE_DEGREE = {"C3D8": 2, "C3D10": 2, "C3D20": 4, "C3D20R": 2}
 
 
 def element_dx(domain, etype: str):
     """Medida de integracao com a regra do CalculiX para o elemento.
 
     C3D8: Gauss 2x2x2 (grau 2 no hexaedro); C3D10: 4 pontos (grau 2 no tetraedro);
-    C3D4: padrao (integrando constante, qualquer regra e exata). Em elemento distorcido
+    C3D4: padrao (integrando constante, qualquer regra e exata);
+    C3D6: 2 pontos do CalculiX (centroide do triangulo, Gauss em z). Em elemento distorcido
     ou curvo a regra muda o resultado, por isso segue a do CalculiX.
     """
+    if etype.upper() == "C3D6":
+        from fc_solids3d import wedge6_quadrature_metadata
+        return ufl.dx(domain=domain, metadata=wedge6_quadrature_metadata())
+    if etype.upper() == "C3D15":
+        raise FCProfileError("C3D15 nao implementado.")
     deg = CCX_QUADRATURE_DEGREE.get(etype.upper())
     if deg is None:
         return ufl.dx(domain=domain)
@@ -167,7 +179,7 @@ def element_dx(domain, etype: str):
 def element_degree(model) -> int:
     """Grau do espaco de deslocamento: 2 para C3D10, 1 para C3D4/C3D8."""
     first = next(iter(model.elements.values()))
-    return 2 if first.type.upper() in ("C3D10", "C3D15", "C3D20", "C3D20R") else 1
+    return 2 if first.type.upper() in ("C3D10", "C3D20", "C3D20R") else 1
 
 
 def resolve_solver_choice(solver: str, ndofs: int, auto_lu_max_dofs):
@@ -209,9 +221,6 @@ class StaticContext:
         if self.etype in ("C3D20", "C3D20R"):
             from fc_solids3d import hex20_displacement_element
             self.V = fem.functionspace(domain, hex20_displacement_element())
-        elif self.etype == "C3D15":
-            from fc_solids3d import wedge15_displacement_element
-            self.V = fem.functionspace(domain, wedge15_displacement_element())
         else:
             self.V = fem.functionspace(domain, ("Lagrange", self.degree, (domain.geometry.dim,)))
         log_fc_stage("functionspace", t0, stages)
@@ -363,6 +372,8 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
                  run_id: str = None, solver: str = "lu", rtol: float = 1e-10,
                  restrictions=None, auto_lu_max_dofs=None):
     """Executa cada passo e grava a saida somente em output_dir."""
+    from job_io import reset_solver_tracking
+    reset_solver_tracking()
     if not os.path.exists(inp_path):
         print(f"ERRO: arquivo nao encontrado: {inp_path}")
         sys.exit(1)
@@ -377,14 +388,16 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
 
     output_dir = prepare_output_dir(resolve_output_dir(output_dir))
     run_id = run_id or str(uuid.uuid4())
-    write_run_status(output_dir, {
+    started_status = {
         "status": "started",
         "run_id": run_id,
-        "solver_run": not parse_only,
+        "solver_run": False,
         "solver": normalize_solver(solver),
         "rtol": normalize_rtol(rtol, normalize_solver(solver)),
         "note": "run em andamento; manifesto antigo neste diretorio nao e sucesso desta run",
-    })
+    }
+    write_run_status(output_dir, started_status)
+    reset_solver_tracking(output_dir, started_status)
 
     model = parse_inp(inp_path, debug=debug, profile=profile)
     validate_capabilities(model)
@@ -917,7 +930,7 @@ if __name__ == "__main__":
                 write_run_status(prepare_output_dir(output_dir), {
                     "status": "failed",
                     "run_id": run_id,
-                    "solver_run": False if args.parse_only else True,
+                    "solver_run": solver_was_started(),
                     "error": str(exc),
                     "error_class": "FCProfileError",
                     "note": "falha: manifesto de sucesso anterior neste diretorio nao vale para esta run",
@@ -932,7 +945,7 @@ if __name__ == "__main__":
                 failed = {
                     "status": "failed",
                     "run_id": run_id,
-                    "solver_run": True,
+                    "solver_run": solver_was_started(),
                     "error": str(exc),
                     "error_class": "RuntimeError",
                     "note": "falha: manifesto de sucesso anterior neste diretorio nao vale para esta run",
@@ -952,7 +965,7 @@ if __name__ == "__main__":
                 write_run_status(prepare_output_dir(output_dir), {
                     "status": "failed",
                     "run_id": run_id,
-                    "solver_run": True,
+                    "solver_run": solver_was_started(),
                     "error": "{0}: {1}".format(type(exc).__name__, exc),
                     "error_class": type(exc).__name__,
                     "note": "falha: manifesto de sucesso anterior neste diretorio nao vale para esta run",

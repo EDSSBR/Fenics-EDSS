@@ -2,7 +2,7 @@
 
 **Data:** 30/12/2026 (America/Sao_Paulo, UTC-3)  
 **Branch:** fase3, worktree /home/valdir/mike-tmp/fenics-f3, criada a partir de 6ad8810 (Fases 0 e 1) com a Fase 2 aplicada em commit local c488f87 ("F2 vinculos lineares (pendente validacao Luiz)"). Esse commit local inclui a correção da ressalva do Luiz na F2 (DOF dependente de *EQUATION com *BOUNDARY ou repetido em duas equações, recusado com exit 2), copiada da working tree principal às 11:59.  
-**Estado:** implementação parcial, pendente de validação do Luiz. Sem push e sem merge. Antes do merge, a fase3 será rebaseada sobre o commit da F2 em dev, descartando o commit local da F2.  
+**Estado:** implementação parcial, aprovada com ressalva pelo Luiz em 30/12/2026. Ressalvas corrigidas (seção 7). Para entrar em dev, a fase3 é rebaseada sobre o HEAD atual de dev, descartando o commit local c488f87 da F2; o memorial da F2 que vale é o de dev.  
 **Plano de referência:** docs/PLANO_AGILE_CARTAS_CCX.md v1.0, Fase 3: "Sólidos 3D: C3D20, C3D20R, C3D8R, C3D8I, C3D6, C3D15 e malhas mistas".
 
 ---
@@ -13,7 +13,7 @@
 |---|---|---|
 | C3D20 | **Implementado** | Hexaedro serendipity de 20 nós, integração 3x3x3, igual ao CCX. |
 | C3D20R | **Implementado** | Mesmo elemento, integração reduzida 2x2x2, igual ao CCX. |
-| C3D6 | **Implementado** | Prisma linear de 6 nós, quadratura de 8 pontos (grau 2). Com a quadratura padrão do DOLFINx (1 ponto) o resultado era errado; ver seção 2.2. |
+| C3D6 | **Implementado** | Prisma linear de 6 nós, quadratura customizada de 2 pontos, igual à do CCX. Com a quadratura padrão do DOLFINx (1 ponto) o resultado era errado; ver seção 2.2. |
 | C3D15 | **Recusado (D1)** | Tentativa com elemento customizado no Basix não reproduziu a base serendipity de 15 nós (modos de corpo rígido não são reproduzidos). Continua recusado com exit 2 antes do solve. |
 | C3D8R | **Recusado (D1)** | Integração reduzida com controle de hourglass próprio do CCX; formulação ainda não reproduzida. |
 | C3D8I | **Recusado (D1)** | Modos incompatíveis; formulação ainda não reproduzida. |
@@ -25,7 +25,7 @@ Nenhum fallback silencioso: os elementos não implementados continuam recusados 
 
 Arquivos alterados (branch fase3):
 
-- src/fc_solids3d.py (novo): elemento serendipity nodal de 20 nós, malha C3D20/C3D20R, malha C3D6; contém também o protótipo de C3D15, que não é chamado.
+- src/fc_solids3d.py (novo): elemento serendipity nodal de 20 nós, malha C3D20/C3D20R, malha C3D6; o protótipo de C3D15 foi removido após a revisão do Luiz.
 - src/inp_parser.py: C3D6, C3D20 e C3D20R passam a ser lidos com todos os nós, inclusive linhas de continuação (antes eram registrados sem nós).
 - src/inp_capabilities.py: elementos implementados C3D4, C3D6, C3D8, C3D10, C3D20, C3D20R.
 - src/run_from_inp.py: despacho da malha, espaço de deslocamento serendipity nodal para C3D20/C3D20R, quadratura por elemento.
@@ -45,7 +45,9 @@ Arquivos alterados (branch fase3):
 ### 2.2 C3D6
 
 - Prisma linear, ordem de nós CCX igual à do Basix (conferido: todos os elementos do deck têm orientação positiva e a conectividade da malha coincide).
-- A quadratura padrão do DOLFINx para o prisma usa 1 ponto e dava resultado errado (diferença de 145% em |U|máx). Com grau 2 (8 pontos) o resultado bate com o CCX.
+- A quadratura padrão do DOLFINx para o prisma usa 1 ponto e dava resultado errado (diferença de 145% em |U|máx). A primeira versão usava grau 2 (8 pontos do Basix): batia com o CCX no prisma regular, mas não no distorcido.
+- Correção após a revisão: o C3D6 usa a regra customizada de 2 pontos do CCX 2.23 (manual 6.2.9; gauss.f, gauss3d7 e weight3d7; e_c3d.f). No CCX, os pontos são (1/3, 1/3, -0.577350269189626) e (1/3, 1/3, +0.577350269189626), com pesos 0.5 e 0.5.
+- Conversão para o prisma de referência do Basix: z = (zeta + 1) / 2, o que dá z = 0.211324865405187 e 0.788675134594813; cada peso passa a 0.25, porque o volume de referência do Basix é metade do volume de referência do CCX. A regra é passada ao DOLFINx por metadata={"quadrature_rule": "custom", ...} e vale para rigidez, cargas de corpo e média das tensões.
 
 ## 3. Comparação com o CCX 2.23 (ubuntu-calculix:condaforge-2.23)
 
@@ -58,6 +60,7 @@ Unidades mm–N–t (D8). Comparação nodal de U em todos os nós do *NODE PRIN
 | 0011 achtelg (GRAV) | C3D20R | 81 | 1,839289056e-08 | 1,839288989e-08 | 3,6e-08 | 2,7e-07 |
 | 0014 beamd3 (*DSLOAD pressão) | C3D20R | 261 | 3,793444075e-05 | 3,793444151e-05 | 2,0e-08 | 1,3e-07 |
 | 0028 c3d6 adaptado (ver abaixo) | C3D6 | 16 | 5,230933526e-06 | 5,230933329e-06 | 3,8e-08 | 4,1e-08 |
+| 0028 c3d6 distorcido (deck do Luiz, nós 3, 8 e 11 deslocados) | C3D6 | 16 | 5,482810707e-06 | 5,482810792e-06 | 1,5e-08 | 9,0e-08 |
 
 Todos dentro da precisão de impressão do .dat do CCX (6 algarismos) e muito abaixo do limite de 1% da D9 para mesma malha, formulação e BCs.
 
@@ -66,6 +69,8 @@ O deck oficial beamp não está no repositório; foi usada uma cópia de beam20p
 O exemplo 0028 c3d6.inp usa *ORIENTATION, *MEMBRANE e *EXPANSION, que pertencem a outras fases e são recusados. Foi usada uma cópia adaptada sem essas cartas e com *ELASTIC sem a coluna de temperatura, em /home/valdir/mike-tmp/fenics-f3-work/c3d6. O arquivo do Luiz não foi alterado. A orientação é retangular alinhada aos eixos globais e o material é isotrópico, então retirá-la não muda o resultado.
 
 ## 4. Suíte e regressão
+
+Resultados anteriores à revisão do Luiz (resultados após a correção na seção 7):
 
 - Suíte completa no Docker edss/fenicsx:dev: **240 passed**, 0 falhas.
 - Regressão 0001–0008: manifestos dos passos idênticos e VTU/JSON idênticos byte a byte à linha de base /tmp/mike-mdf15-reg.
@@ -77,12 +82,25 @@ O exemplo 0028 c3d6.inp usa *ORIENTATION, *MEMBRANE e *EXPANSION, que pertencem 
 - O perfil FC (--profile fc) continua aceitando somente C3D4; os novos elementos rodam no caminho genérico.
 - NLGEOM e análise térmica com C3D6/C3D20/C3D20R não foram validados nesta fase.
 - Saída de tensões continua DG0 (média na célula), como nos elementos existentes.
-- src/fc_constraints.py não foi alterado. Vínculos da F2 combinados com os novos elementos não foram testados.
+- src/fc_constraints.py só recebeu o registro de início do solver; o cálculo dos vínculos não foi alterado. Vínculos da F2 combinados com os novos elementos não foram testados.
 
 ## 6. Pendências
 
-- Validação do Luiz.
-- C3D15: reproduzir a base serendipity de 15 nós (o protótipo em fc_solids3d.py não é usado).
+- C3D15: reproduzir a base serendipity de 15 nós (o protótipo foi removido; pode ser recuperado do histórico anterior ao rebase, commit 4ccefa2, base da branch fase4).
 - C3D8R (hourglass do CCX) e C3D8I (modos incompatíveis).
 - Malhas mistas.
-- Rebase da fase3 sobre o commit da F2 em dev antes do merge.
+
+## 7. Revisão do Luiz e correções (30/12/2026)
+
+Parecer do Luiz sobre a fase3 em 4ccefa2: **aprovado com ressalva**. Ele reproduziu 0011, 0014, 0027, 0028 e o C3D20R com arestas curvas contra o CCX 2.23, com diferenças entre 4,1e-8 e 3,4e-7.
+
+1. **C3D6 distorcido (médio, obrigatório).** Com os 8 pontos anteriores, o CCX dava |U|máx = 5,482811e-06 e o Fenics-EDSS 5,385178e-06, com erro nodal de 4,7%. Foi implementada a regra de 2 pontos do CCX (seção 2.2). Na primeira tentativa, o resultado passou a bater com o CCX: diferença nodal máxima relativa de 9,0e-08. O C3D6 regular e os demais casos da seção 3 mantiveram as mesmas diferenças.
+   - Novo arquivo tests/test_phase3_review_fixes.py: compara os decks C3D6 distorcido e regular com os .dat do CCX 2.23 guardados em tests/fixtures/c3d6/, confere os pontos e a integral da quadratura e testa a recusa do C3D15.
+2. **Protótipo de C3D15 (baixo).** O protótipo foi removido de fc_solids3d.py e do despacho em run_from_inp.py. O validador inp_capabilities.py recusa o C3D15 antes do despacho; build_mesh_dispatch também chama esse validador se receber C3D15. A recusa continua com exit 2.
+3. **run_status.json (info).** O campo solver_run mantém o nome e passa a indicar se a execução entrou no solver. Começa como false, muda para true quando o solver linear ou o solver dos vínculos é chamado, e as falhas gravam esse valor real. A malha mista recusada antes do solve agora grava solver_run false; uma falha depois do solve continua gravando true. O FemEDSS-app não lê solver_run: em app/services/resultados.py ele lê apenas status e solver de run_status.json.
+
+### Resultados após as correções
+
+- Suíte completa no Docker edss/fenicsx:dev, antes do rebase: **245 passed**, 0 falhas.
+- Regressão 0001–0008 e rodas ALWHEEL e RODAGEN após as correções: manifestos dos passos idênticos e VTU/JSON de reações idênticos byte a byte à linha de base /tmp/mike-mdf15-reg. ALWHEEL |U|máx 1,5246356158785555; RODAGEN |U|máx 0,35310747627628364.
+- Após o rebase sobre dev, a suíte completa foi repetida, conforme exigido antes do merge fast-forward; o resultado dessa execução é informado ao Luiz com o hash final.
