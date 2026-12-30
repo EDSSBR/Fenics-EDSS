@@ -28,14 +28,18 @@ class InpRestrictedError(FCProfileError):
 
 
 # Tipos de elemento implementados (Lagrange P1/Q1/P2 do DOLFINx).
-IMPLEMENTED_ELEMENTS = {"C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R"}
+SOLID_ELEMENTS = {"C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R"}
+SHELL_ELEMENTS = {"S3", "S4", "S4R", "S6", "S8", "S8R"}
+BEAM_ELEMENTS = {"B31", "B32", "B32R"}
+STRUCTURAL_ELEMENTS = SHELL_ELEMENTS | BEAM_ELEMENTS
+IMPLEMENTED_ELEMENTS = SOLID_ELEMENTS | STRUCTURAL_ELEMENTS
 SPRING_ELEMENTS = {"SPRINGA", "SPRING1", "SPRING2"}
 
 # Cartoes interpretados pelo solver.
 IMPLEMENTED_KEYWORDS = {
     "NODE", "ELEMENT", "NSET", "ELSET", "SURFACE", "INCLUDE", "HEADING",
     "MATERIAL", "ELASTIC", "DENSITY", "CONDUCTIVITY", "HYPERELASTIC", "PLASTIC",
-    "SOLID SECTION", "BOUNDARY", "CLOAD", "DLOAD", "DSLOAD", "AMPLITUDE",
+    "SOLID SECTION", "SHELL SECTION", "BEAM SECTION", "NORMAL", "BOUNDARY", "CLOAD", "DLOAD", "DSLOAD", "AMPLITUDE",
     "EQUATION", "SPRING", "RIGID BODY", "MPC", "TIE", "ORIENTATION", "TRANSFORM",
     "CONTACT PAIR", "SURFACE INTERACTION", "SURFACE BEHAVIOR", "CLEARANCE",
     "STEP", "STATIC", "FREQUENCY", "BUCKLE", "HEAT TRANSFER", "END STEP",
@@ -72,6 +76,9 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "HYPERELASTIC": {"NEO HOOKE", "NEO-HOOKE", "NEOHOOKE"},
     "PLASTIC": {"HARDENING"},
     "SOLID SECTION": {"ELSET", "MATERIAL", "ORIENTATION"},
+    "SHELL SECTION": {"ELSET", "MATERIAL", "OFFSET", "ORIENTATION"},
+    "BEAM SECTION": {"ELSET", "MATERIAL", "SECTION", "OFFSET1", "OFFSET2"},
+    "NORMAL": set(),
     "ORIENTATION": {"NAME", "SYSTEM"},
     "TRANSFORM": {"NSET", "TYPE"},
     "BOUNDARY": {"OP", "AMPLITUDE"},
@@ -147,9 +154,9 @@ NOT_IMPLEMENTED_KEYWORDS = {
     "KINEMATIC", "CYCLIC SYMMETRY MODEL", "SELECT CYCLIC SYMMETRY MODES",
     "RADIATE",
     "VIEWFACTOR", "BASE MOTION",
-    "NORMAL", "NODAL THICKNESS",
+    "NODAL THICKNESS",
     "REFINE MESH", "USE REFINED MESH", "INITIAL MESH",
-    "SHELL SECTION", "BEAM SECTION", "MEMBRANE SECTION", "DASHPOT",
+    "MEMBRANE SECTION", "DASHPOT",
     "MASS", "RESTART", "CHANGE MATERIAL", "CHANGE SOLID SECTION", "MODEL CHANGE",
     "SUBMODEL", "PRE-TENSION SECTION", "DISTRIBUTION", "USER ELEMENT", "USER SECTION",
     "BOUNDARYF", "CONTROLS", "TIME POINTS", "SUBSTRUCTURE GENERATE",
@@ -161,6 +168,8 @@ HYPERELASTIC_FORMS = {"NEOHOOKE"}
 
 # Tipos de *DLOAD implementados: pressao uniforme nas faces P1..P6 e GRAV/CENTRIF.
 DLOAD_PRESSURE_FACES = {"P1", "P2", "P3", "P4", "P5", "P6"}
+SHELL_DLOAD_FACES = {"P", "P1", "P2"}
+BEAM_DLOAD_FACES = {"P1", "P2"}
 DLOAD_BODY_TYPES = {"GRAV", "CENTRIF"}
 
 RESTRICTION_KEYS = ("element_types", "max_steps", "blocked_keywords")
@@ -551,9 +560,21 @@ def validate_capabilities(model) -> None:
     if not model.steps:
         errors.append("O .inp nao tem *STEP (o CalculiX exige ao menos um passo).")
 
+    is_shell_model = bool(types) and all(t in SHELL_ELEMENTS for t in types)
+    is_beam_model = bool(types) and all(t in BEAM_ELEMENTS for t in types)
+    is_struct_model = is_shell_model or is_beam_model
+
     for n, step in enumerate(model.steps, start=1):
         for dl in step.dloads:
-            if dl.face not in DLOAD_PRESSURE_FACES:
+            if is_shell_model:
+                if dl.face not in SHELL_DLOAD_FACES:
+                    errors.append("Passo {0}: *DLOAD tipo {1} nao implementado para cascas (use P, P1, P2 ou GRAV).".format(
+                        n, dl.face))
+            elif is_beam_model:
+                if dl.face not in BEAM_DLOAD_FACES:
+                    errors.append("Passo {0}: *DLOAD tipo {1} nao implementado para vigas (use P1, P2 ou GRAV).".format(
+                        n, dl.face))
+            elif dl.face not in DLOAD_PRESSURE_FACES:
                 errors.append("Passo {0}: *DLOAD tipo {1} nao implementado (so pressao P1..P6, GRAV e CENTRIF).".format(
                     n, dl.face))
         for ds in getattr(step, "dsloads", []):
@@ -1102,6 +1123,74 @@ def validate_capabilities(model) -> None:
                 errors.append("L{0}: *INITIAL CONDITIONS, TYPE={1} so implementado em dinamica.".format(ln, ict))
             elif dof not in (1, 2, 3):
                 errors.append("L{0}: *INITIAL CONDITIONS com DOF {1} invalido.".format(ln, dof))
+
+    # Fase 10: validacoes estritas para cascas e vigas nativas (D1, D4)
+    has_shell_el = any(t in SHELL_ELEMENTS for t in types)
+    has_beam_el = any(t in BEAM_ELEMENTS for t in types)
+    has_solid_el = any(t in SOLID_ELEMENTS for t in types)
+    if (has_shell_el or has_beam_el) and has_solid_el:
+        errors.append("Mistura de elementos solidos com cascas/vigas nao implementada na Fase 10: {0}.".format(types))
+    if has_shell_el and has_beam_el:
+        errors.append("Mistura de elementos de casca e viga no mesmo modelo nao implementada na Fase 10: {0}.".format(types))
+
+    for sh in getattr(model, "shell_sections", []):
+        if sh.composite:
+            errors.append("L{0}: *SHELL SECTION, COMPOSITE nao implementado (apenas casca isotropica camada unica).".format(sh.line))
+        if sh.nodal_thickness:
+            errors.append("L{0}: *SHELL SECTION, NODAL THICKNESS nao implementado (use espessura uniforme na linha de dados).".format(sh.line))
+        if sh.offset != 0.0:
+            errors.append("L{0}: *SHELL SECTION com OFFSET={1} nao implementado (so OFFSET=0).".format(sh.line, sh.offset))
+        if sh.orientation:
+            errors.append("L{0}: *SHELL SECTION, ORIENTATION='{1}' nao implementado na Fase 10.".format(sh.line, sh.orientation))
+        if sh.thickness is None or not (sh.thickness > 0.0):
+            errors.append("L{0}: *SHELL SECTION exige espessura positiva na linha de dados.".format(sh.line))
+        if not sh.elset or sh.elset.upper() not in {k.upper() for k in model.elsets}:
+            errors.append("L{0}: *SHELL SECTION referencia ELSET inexistente '{1}'.".format(sh.line, sh.elset))
+        if not sh.material or sh.material.upper() not in {k.upper() for k in model.materials}:
+            errors.append("L{0}: *SHELL SECTION referencia MATERIAL inexistente '{1}'.".format(sh.line, sh.material))
+
+    for bm in getattr(model, "beam_sections", []):
+        if bm.section not in ("RECT", "CIRC", "PIPE"):
+            errors.append("L{0}: *BEAM SECTION, SECTION={1} nao implementado (use RECT, CIRC ou PIPE).".format(bm.line, bm.section))
+        if bm.offset1 != 0.0 or bm.offset2 != 0.0:
+            errors.append("L{0}: *BEAM SECTION com OFFSET1={1}/OFFSET2={2} nao implementado (so OFFSET=0).".format(
+                bm.line, bm.offset1, bm.offset2))
+        if len(bm.dims) < 2 or not (bm.dims[0] > 0.0 and bm.dims[1] > 0.0):
+            errors.append("L{0}: *BEAM SECTION ({1}) exige duas dimensoes positivas na linha de dados.".format(bm.line, bm.section))
+        elif bm.section == "PIPE" and bm.dims[1] >= bm.dims[0]:
+            errors.append("L{0}: *BEAM SECTION, SECTION=PIPE exige espessura de parede ({1}) < raio externo ({2}).".format(
+                bm.line, bm.dims[1], bm.dims[0]))
+        if not bm.elset or bm.elset.upper() not in {k.upper() for k in model.elsets}:
+            errors.append("L{0}: *BEAM SECTION referencia ELSET inexistente '{1}'.".format(bm.line, bm.elset))
+        if not bm.material or bm.material.upper() not in {k.upper() for k in model.materials}:
+            errors.append("L{0}: *BEAM SECTION referencia MATERIAL inexistente '{1}'.".format(bm.line, bm.material))
+
+    if is_struct_model:
+        if is_shell_model and not getattr(model, "shell_sections", []):
+            errors.append("Modelo com elementos de casca ({0}) sem carta *SHELL SECTION.".format(types))
+        if is_beam_model and not getattr(model, "beam_sections", []):
+            errors.append("Modelo com elementos de viga ({0}) sem carta *BEAM SECTION.".format(types))
+        for n, (step, is_nl) in enumerate(zip(model.steps, nl), start=1):
+            if is_nl:
+                errors.append("Passo {0}: NLGEOM em cascas/vigas nao implementado na Fase 10 (apenas analise linear).".format(n))
+            if step.analysis_type not in ("static", "frequency", "buckle"):
+                errors.append("Passo {0}: procedimento '{1}' em cascas/vigas nao implementado na Fase 10 (use STATIC, FREQUENCY ou BUCKLE).".format(
+                    n, step.analysis_type))
+        for mat in model.materials.values():
+            if getattr(mat, "hyperelastic", False):
+                errors.append("*HYPERELASTIC em cascas/vigas nao implementado na Fase 10 (apenas *ELASTIC isotropico).")
+            if getattr(mat, "elastic_type", "ISO") not in ("ISO", "ISOTROPIC"):
+                errors.append("*ELASTIC, TYPE={0} em cascas/vigas nao implementado na Fase 10 (apenas isotropico).".format(mat.elastic_type))
+        if getattr(model, "equations", []) or getattr(model, "rigid_bodies", []) or getattr(model, "spring_elements", {}):
+            errors.append("*EQUATION, *RIGID BODY ou *SPRING com cascas/vigas nao implementado na Fase 10.")
+        all_bcs = list(model.initial_boundary) + [bc for st in model.steps for bc in st.boundary]
+        for bc in all_bcs:
+            if bc.dof not in (1, 2, 3, 4, 5, 6):
+                errors.append("*BOUNDARY em cascas/vigas aceita apenas DOFs 1..6 (recebido DOF {0} no no {1}).".format(bc.dof, bc.node))
+        for st in model.steps:
+            for cl in st.loads:
+                if cl.dof not in (1, 2, 3, 4, 5, 6):
+                    errors.append("*CLOAD em cascas/vigas aceita apenas DOFs 1..6 (recebido DOF {0} no no {1}).".format(cl.dof, cl.node))
 
     if errors:
         raise InpNotImplementedError("O FenicsEDSS recusou o .inp:\n- " + "\n- ".join(errors))

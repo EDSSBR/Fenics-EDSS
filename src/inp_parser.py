@@ -320,6 +320,43 @@ class NodalTemperature:
     line: int = 0
 
 
+class ShellSection:
+    elset: str
+    material: str
+    thickness: Optional[float] = None
+    offset: float = 0.0
+    composite: bool = False
+    nodal_thickness: bool = False
+    orientation: Optional[str] = None
+    line: int = 0
+
+
+@dataclass
+class BeamSection:
+    elset: str
+    material: str
+    section: str = "RECT"
+    dims: List[float] = field(default_factory=list)
+    normal: Optional[Tuple[float, float, float]] = None
+    offset1: float = 0.0
+    offset2: float = 0.0
+    line: int = 0
+
+
+@dataclass
+class NodeNormal:
+    node_id: int
+    nx: float
+    ny: float
+    nz: float
+    elem_id: Optional[int] = None
+    line: int = 0
+
+
+def _parse_float(tok: str) -> float:
+    return float(tok.strip().replace("d", "e").replace("D", "e"))
+
+
 @dataclass
 class Step:
     loads: List[ConcentratedLoad] = field(default_factory=list)
@@ -429,6 +466,10 @@ class INPModel:
     surface_interactions: Dict[str, SurfaceInteraction] = field(default_factory=dict)
     contact_pairs: List[ContactPair] = field(default_factory=list)
     clearances: List[ClearanceSpec] = field(default_factory=list)
+    # Fase 10: cascas e vigas nativas
+    shell_sections: List[ShellSection] = field(default_factory=list)
+    beam_sections: List[BeamSection] = field(default_factory=list)
+    normals: List[NodeNormal] = field(default_factory=list)
 
 
 
@@ -534,6 +575,8 @@ def _resolve_set_aliases(sets, aliases):
 NODES_PER_ELEMENT = {
     "C3D4": 4, "C3D6": 6, "C3D8": 8, "C3D8R": 8, "C3D8I": 8,
     "C3D10": 10, "C3D10T": 10, "C3D15": 15, "C3D20": 20, "C3D20R": 20,
+    "S3": 3, "S4": 4, "S4R": 4, "S6": 6, "S8": 8, "S8R": 8,
+    "B31": 2, "B32": 3, "B32R": 3,
 }
 
 
@@ -712,7 +755,7 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                     model.elsets.setdefault(elset_name, []).extend(e_ids)
                 continue
             # Fase 3: C3D20/C3D20R lidos com os 20 nos (continuacoes incluidas).
-            supported_elem = etype in ("C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R")
+            supported_elem = etype in ("C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R", "S3", "S4", "S4R", "S6", "S8", "S8R", "B31", "B32", "B32R")
             npe = NODES_PER_ELEMENT.get(etype)
             i += 1
             if not supported_elem:
@@ -1130,6 +1173,116 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 if ori_ss:
                     model.section_orientations[match_elset.group(1)] = ori_ss
             i += 1
+            continue
+
+        if key == "SHELL SECTION":
+            elset_s = _param_val(line, "ELSET") or ""
+            mat_s = _param_val(line, "MATERIAL") or ""
+            ori_s = _param_val(line, "ORIENTATION")
+            off_raw = _param_val(line, "OFFSET")
+            off_v = 0.0
+            if off_raw is not None:
+                try:
+                    off_v = _parse_float(off_raw)
+                except ValueError:
+                    off_v = float("nan")
+            is_comp = "COMPOSITE" in upper
+            is_nt = "NODAL THICKNESS" in upper
+            sec = ShellSection(
+                elset=elset_s,
+                material=mat_s,
+                thickness=None,
+                offset=off_v,
+                composite=is_comp,
+                nodal_thickness=is_nt,
+                orientation=ori_s,
+                line=lineno,
+            )
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**") and sec.thickness is None:
+                    parts = [p.strip() for p in raw.split(",") if p.strip()]
+                    if parts:
+                        try:
+                            sec.thickness = _parse_float(parts[0])
+                        except ValueError:
+                            pass
+                i += 1
+            model.shell_sections.append(sec)
+            continue
+
+        if key == "BEAM SECTION":
+            elset_b = _param_val(line, "ELSET") or ""
+            mat_b = _param_val(line, "MATERIAL") or ""
+            sect_b = (_param_val(line, "SECTION") or "RECT").upper()
+            off1_raw = _param_val(line, "OFFSET1")
+            off2_raw = _param_val(line, "OFFSET2")
+            off1_v = 0.0
+            off2_v = 0.0
+            if off1_raw is not None:
+                try:
+                    off1_v = _parse_float(off1_raw)
+                except ValueError:
+                    off1_v = float("nan")
+            if off2_raw is not None:
+                try:
+                    off2_v = _parse_float(off2_raw)
+                except ValueError:
+                    off2_v = float("nan")
+            bsec = BeamSection(
+                elset=elset_b,
+                material=mat_b,
+                section=sect_b,
+                dims=[],
+                normal=None,
+                offset1=off1_v,
+                offset2=off2_v,
+                line=lineno,
+            )
+            i += 1
+            data_row = 0
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    parts = [p.strip() for p in raw.split(",") if p.strip()]
+                    if data_row == 0:
+                        try:
+                            bsec.dims = [_parse_float(p) for p in parts]
+                        except ValueError:
+                            bsec.dims = []
+                    elif data_row == 1 and len(parts) >= 3:
+                        try:
+                            bsec.normal = (_parse_float(parts[0]), _parse_float(parts[1]), _parse_float(parts[2]))
+                        except ValueError:
+                            bsec.normal = None
+                    data_row += 1
+                i += 1
+            model.beam_sections.append(bsec)
+            continue
+
+        if key == "NORMAL":
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    parts = [p.strip() for p in raw.split(",") if p.strip()]
+                    try:
+                        if len(parts) >= 5:
+                            model.normals.append(NodeNormal(
+                                elem_id=int(parts[0]), node_id=int(parts[1]),
+                                nx=_parse_float(parts[2]), ny=_parse_float(parts[3]), nz=_parse_float(parts[4]),
+                                line=i + 1,
+                            ))
+                        elif len(parts) == 4:
+                            model.normals.append(NodeNormal(
+                                elem_id=None, node_id=int(parts[0]),
+                                nx=_parse_float(parts[1]), ny=_parse_float(parts[2]), nz=_parse_float(parts[3]),
+                                line=i + 1,
+                            ))
+                    except ValueError:
+                        pass
+                i += 1
             continue
 
         if key == "NSET":
@@ -2244,6 +2397,12 @@ def _material_by_element(model: INPModel) -> Dict[int, Material]:
         return cached
     mapping: Dict[int, Material] = {}
     section_by_elset = {sname.upper(): mname for sname, mname in model.solid_sections.items()}
+    for sh in getattr(model, "shell_sections", []):
+        if sh.elset and sh.material:
+            section_by_elset.setdefault(sh.elset.upper(), sh.material)
+    for bm in getattr(model, "beam_sections", []):
+        if bm.elset and bm.material:
+            section_by_elset.setdefault(bm.elset.upper(), bm.material)
     mat_by_name = {name.upper(): mat for name, mat in model.materials.items()}
     for elset_name, elem_ids in model.elsets.items():
         mat_name = section_by_elset.get(elset_name.upper())

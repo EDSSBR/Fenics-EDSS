@@ -565,7 +565,20 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
         output_base = step_output_base(output_dir, inp_path, step_num)
         if debug:
             print(f"\n=== Step {step_num} ===")
-        if step.analysis_type == "heat":
+        from fc_structural import (
+            is_structural_model,
+            run_structural_buckle_step,
+            run_structural_frequency_step,
+            run_structural_static_step,
+        )
+        if is_structural_model(model):
+            if step.analysis_type == "frequency":
+                result, extra = run_structural_frequency_step(model, step, output_base, debug=debug)
+            elif step.analysis_type == "buckle":
+                result, extra = run_structural_buckle_step(model, step, output_base, debug=debug)
+            else:
+                result, extra = run_structural_static_step(model, step, output_base, debug=debug)
+        elif step.analysis_type == "heat":
             # Fase 6: conducao permanente (CFLUX/DFLUX/FILM, k(T)) e transiente.
             from fc_thermal import run_heat_step
             result, extra = run_heat_step(

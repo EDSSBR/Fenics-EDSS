@@ -277,11 +277,19 @@ def convert_model(model, system: str) -> None:
         if id(bc) in seen:
             continue
         seen.add(id(bc))
-        if bc.dof != 11:
+        if bc.dof in (1, 2, 3):
             bc.value *= L
+    for sh in getattr(model, "shell_sections", []):
+        if sh.thickness is not None:
+            sh.thickness *= L
+    for bm in getattr(model, "beam_sections", []):
+        bm.dims = [v * L for v in bm.dims]
     for st in model.steps:
         for cl in st.loads:
-            cl.value *= F
+            if cl.dof in (4, 5, 6):
+                cl.value *= F * L
+            else:
+                cl.value *= F
         for dl in st.dloads:
             dl.value *= S
         for ds in getattr(st, "dsloads", []):
