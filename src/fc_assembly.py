@@ -212,8 +212,21 @@ def inp_element_to_cell(domain, model, nid_to_geom: Dict[int, int]) -> Dict[int,
     dim = domain.topology.dim
     ncells = int(domain.topology.index_map(dim).size_local)
     key_to_cell: Dict[Tuple[int, ...], int] = {}
+    first_el = next(iter(model.elements.values())) if model.elements else None
+    hex20 = first_el is not None and first_el.type.upper() in ("C3D15", "C3D20", "C3D20R")
+    if hex20:
+        # Fase 3: a geometria P2 tem 27 pontos por celula; a celula e identificada
+        # pelos seus 8 vertices topologicos (cantos), via entities_to_geometry.
+        from dolfinx import mesh as dmesh
+        domain.topology.create_connectivity(0, dim)
+        nv = int(domain.topology.index_map(0).size_local + domain.topology.index_map(0).num_ghosts)
+        v2g = np.asarray(dmesh.entities_to_geometry(domain, 0, np.arange(nv, dtype=np.int32), False)).reshape(-1)
+        c2v = domain.topology.connectivity(dim, 0)
     for c in range(ncells):
-        key = tuple(sorted(_geom_dofmap_links(gdmap, c)))
+        if hex20:
+            key = tuple(sorted(int(v2g[v]) for v in c2v.links(c)))
+        else:
+            key = tuple(sorted(_geom_dofmap_links(gdmap, c)))
         if key in key_to_cell:
             raise FCProfileError(
                 "Duas celulas DOLFINx com os mesmos vertices: {0}".format(key)
@@ -222,7 +235,8 @@ def inp_element_to_cell(domain, model, nid_to_geom: Dict[int, int]) -> Dict[int,
     mapping: Dict[int, int] = {}
     for eid, el in model.elements.items():
         try:
-            key = tuple(sorted(nid_to_geom[n] for n in el.nodes))
+            nodes_key = el.nodes[:8] if el.type.upper() in ("C3D20", "C3D20R") else (el.nodes[:6] if hex20 else el.nodes)
+            key = tuple(sorted(nid_to_geom[n] for n in nodes_key))
         except KeyError as exc:
             raise FCProfileError(
                 "Elemento INP {0} referencia no sem mapa geometrico: {1}".format(eid, exc)

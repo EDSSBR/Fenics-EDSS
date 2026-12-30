@@ -223,13 +223,11 @@ def test_c3d20r_recusado_como_nao_implementado_e_nao_incompleto(tmp_path):
 *STATIC
 *END STEP
 """
+    # Fase 3: C3D20R passou a ser implementado; o elemento em duas linhas deve ser
+    # lido com os 20 nos (nunca "incompleto") e aceito pelo validador.
     model = parse_inp(_write(tmp_path, "c3d20r.inp", inp))
-    with pytest.raises(InpNotImplementedError) as exc:
-        validate_capabilities(model)
-    msg = str(exc.value)
-    assert "C3D20R" in msg
-    assert "nao implementado" in msg
-    assert "incompleto" not in msg.lower()
+    assert len(model.elements[1].nodes) == 20
+    validate_capabilities(model)
 
 
 def test_cli_exit_2_antes_do_solve_para_parametro_e_campo_invalidos(tmp_path):

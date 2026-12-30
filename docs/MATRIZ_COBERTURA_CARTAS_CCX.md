@@ -13,7 +13,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
 | `*NODE` | parcial | 0 / existente | 0001 - Beam_2elem |
-| `*ELEMENT` | parcial (C3D4/C3D8/C3D10) | 3 (sólidos), 10 (cascas/vigas) | 0001 - Beam_2elem; C3D20R: 0027 - ELEMENT_C3D20R_beam20p |
+| `*ELEMENT` | parcial (C3D4/C3D6/C3D8/C3D10/C3D20/C3D20R; Fase 3 na branch fase3) | 3 (sólidos), 10 (cascas/vigas) | 0001 - Beam_2elem; C3D20R: 0027 - ELEMENT_C3D20R_beam20p |
 | `*NSET` | parcial | existente | 0006 - Beam_nset |
 | `*ELSET` | parcial | existente | 0002 - Beam_dload |
 | `*SURFACE` | suportada (`ELEMENT` e `NODE`, extensível) | 1 (concluída) | 0013 - SURFACE_oneel20df2 |

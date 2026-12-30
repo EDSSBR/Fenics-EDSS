@@ -25,8 +25,12 @@ FACES = {
     "C3D4": {"P1": (0, 1, 2), "P2": (0, 3, 1), "P3": (1, 3, 2), "P4": (2, 3, 0)},
 }
 FACES["C3D10"] = FACES["C3D4"]
+# Fase 3: C3D20/C3D20R tem as mesmas faces (pelos cantos) do C3D8; a face e
+# identificada pelos vertices topologicos (cantos) da malha.
+FACES["C3D20"] = FACES["C3D8"]
+FACES["C3D20R"] = FACES["C3D8"]
 # Regra de integracao na face (grau da quadratura): a mesma familia usada no volume.
-FACE_QUADRATURE_DEGREE = {"C3D8": 2, "C3D10": 2}
+FACE_QUADRATURE_DEGREE = {"C3D8": 2, "C3D10": 2, "C3D20": 4, "C3D20R": 2}
 
 
 def _facet_index(ctx):

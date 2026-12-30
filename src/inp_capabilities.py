@@ -28,7 +28,7 @@ class InpRestrictedError(FCProfileError):
 
 
 # Tipos de elemento implementados (Lagrange P1/Q1/P2 do DOLFINx).
-IMPLEMENTED_ELEMENTS = {"C3D4", "C3D8", "C3D10"}
+IMPLEMENTED_ELEMENTS = {"C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R"}
 SPRING_ELEMENTS = {"SPRINGA", "SPRING1", "SPRING2"}
 
 # Cartoes interpretados pelo solver.

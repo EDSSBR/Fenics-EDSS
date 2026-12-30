@@ -528,7 +528,8 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 if elset_name and e_ids:
                     model.elsets.setdefault(elset_name, []).extend(e_ids)
                 continue
-            supported_elem = etype in ("C3D4", "C3D8", "C3D10")
+            # Fase 3: C3D20/C3D20R lidos com os 20 nos (continuacoes incluidas).
+            supported_elem = etype in ("C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R")
             npe = NODES_PER_ELEMENT.get(etype)
             i += 1
             if not supported_elem:

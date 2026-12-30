@@ -133,7 +133,22 @@ def build_mesh_from_inp(model, debug=0):
     return domain, node_map
 
 
-CCX_QUADRATURE_DEGREE = {"C3D8": 2, "C3D10": 2}
+def build_mesh_dispatch(model, debug=0):
+    """Malha DOLFINx; C3D20/C3D20R (Fase 3) usam geometria P2 com mapa serendipity."""
+    first_el = next(iter(model.elements.values())) if model.elements else None
+    if first_el is not None and first_el.type.upper() in ("C3D20", "C3D20R"):
+        from fc_solids3d import build_hex20_mesh
+        return build_hex20_mesh(model, first_el.type.upper(), debug=debug)
+    if first_el is not None and first_el.type.upper() == "C3D6":
+        from fc_solids3d import build_wedge6_mesh
+        return build_wedge6_mesh(model, debug=debug)
+    if first_el is not None and first_el.type.upper() == "C3D15":
+        from fc_solids3d import build_wedge15_mesh
+        return build_wedge15_mesh(model, debug=debug)
+    return build_mesh_from_inp(model, debug=debug)
+
+
+CCX_QUADRATURE_DEGREE = {"C3D8": 2, "C3D10": 2, "C3D20": 4, "C3D20R": 2, "C3D6": 2, "C3D15": 4}
 
 
 def element_dx(domain, etype: str):
@@ -152,7 +167,7 @@ def element_dx(domain, etype: str):
 def element_degree(model) -> int:
     """Grau do espaco de deslocamento: 2 para C3D10, 1 para C3D4/C3D8."""
     first = next(iter(model.elements.values()))
-    return 2 if first.type.upper() == "C3D10" else 1
+    return 2 if first.type.upper() in ("C3D10", "C3D15", "C3D20", "C3D20R") else 1
 
 
 def resolve_solver_choice(solver: str, ndofs: int, auto_lu_max_dofs):
@@ -178,7 +193,7 @@ class StaticContext:
         t0 = t0 if t0 is not None else time.perf_counter()
         self.t0 = t0
         self.stages = stages
-        domain, node_map = build_mesh_from_inp(model, debug=debug)
+        domain, node_map = build_mesh_dispatch(model, debug=debug)
         log_fc_stage("mesh", t0, stages)
         domain.topology.create_connectivity(0, domain.topology.dim)
         domain.topology.create_connectivity(domain.topology.dim, 0)
@@ -191,7 +206,14 @@ class StaticContext:
             print(f"Mapa INP->geom: {len(self.nid_to_geom)} nos; INP->celula: {len(self.eid_to_cell)} elems")
         self.degree = element_degree(model)
         self.etype = next(iter(model.elements.values())).type.upper()
-        self.V = fem.functionspace(domain, ("Lagrange", self.degree, (domain.geometry.dim,)))
+        if self.etype in ("C3D20", "C3D20R"):
+            from fc_solids3d import hex20_displacement_element
+            self.V = fem.functionspace(domain, hex20_displacement_element())
+        elif self.etype == "C3D15":
+            from fc_solids3d import wedge15_displacement_element
+            self.V = fem.functionspace(domain, wedge15_displacement_element())
+        else:
+            self.V = fem.functionspace(domain, ("Lagrange", self.degree, (domain.geometry.dim,)))
         log_fc_stage("functionspace", t0, stages)
 
         # Materiais por celula (DG-0), via *SOLID SECTION, sem material padrao.
