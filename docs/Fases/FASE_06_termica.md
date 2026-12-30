@@ -1,7 +1,7 @@
 # Fase 6 — Térmica (memorial)
 
 **Branch:** fase6 (worktree /home/valdir/mike-tmp/fenics-f6), criada a partir de dev 1f10178 (Fases 0–4) e rebaseada sobre dev fb4cd44 (Fases 0–5 + F4.1) e depois sobre dev 607bbbb (Fase 7 incluída).
-**Data:** 30/12/2026 (America/Sao_Paulo, UTC-3). **Status:** correções da revisão do Luiz (reprovação de ec9be63) aplicadas; aguardando nova conferência do Luiz. Commits locais, sem push e sem merge.
+**Data:** 30/12/2026 (America/Sao_Paulo, UTC-3). **Status:** concluída e aprovada pelo Luiz em 30/12/2026 (1157f55), com os ajustes finais da seção 9; integrada ao dev.
 **Referência:** CalculiX 2.23 (ubuntu-calculix:condaforge-2.23).
 
 ## 1. Retomada
@@ -133,6 +133,18 @@ Tolerâncias acima do erro medido (≤ 1,7e-8 mm e ≤ 5e-6 K) e muito abaixo do
 - Regressão contra dev fb4cd44: 0001–0006 e 0008 com passos e arquivos idênticos; 0007 com o mesmo VTU de temperatura (mudam só os campos honrados NT, HFL, RFL e os arquivos extras, como já na F6 original). Rodas: ALWHEEL 1.5246356158785555 e RODAGEN 0.35310747627628364, idênticas.
 - 0036, 0037 e 0038 idênticos byte a byte à F6 original; 0033 com deslocamento igual a 4e-16.
 
-### 8.6 Observação fora dos itens pedidos
+### 8.6 Observação fora dos itens pedidos (resolvida na seção 9)
 
 trans_c3d20 (C3D20 térmico) sai com exit 2 "BOUNDARY referencia no inexistente ou fora da malha: 127", tanto na F6 original quanto depois das correções. O nó 127 é nó de meio de aresta do nset HOT. Não foi alterado aqui.
+
+## 9. Aprovação do Luiz e ajustes finais
+
+Em 30/12/2026 o Luiz aprovou a F6 em 1157f55 e aceitou o merge no dev, condicionado aos ajustes abaixo.
+Referências novas: CalculiX 2.23.
+
+1. Teste SSD da F7, test_ssd_ignora_damping_do_material: falhou uma vez no box do Luiz, perto da ressonância. Antes o deck varria 300 a 1500 Hz e atravessava as ressonâncias de 599,99 Hz e 696,49 Hz; o teste descartava pontos singulares conforme os valores de saída. Agora o deck tem dois passos SSD, de 300 a 500 Hz e de 800 a 1500 Hz (a terceira ressonância está em 3719,75 Hz), com nova referência do CCX 2.23. Os 16 pontos são comparados, todos precisam ser finitos, e a tolerância continua 1e-6 (TOL da F7). Erro normalizado: 3,347e-7. O teste passou 6 vezes consecutivas, uma delas com OMP_NUM_THREADS=1. Se o amortecimento do material fosse aplicado nessas frequências, o erro normalizado seria 3,78% (conferido com *MODAL DAMPING, RAYLEIGH equivalente), então o teste continua detectando esse erro.
+2. Nome de saída: job_io.step_output_base emite uma vez por job, no primeiro passo, um AVISO no log quando a sanitização muda o nome, por exemplo cp_0.5 -> cp_0_5. cp_0.5 e cp_0_5 geram os mesmos arquivos na mesma pasta. Nomes sem ponto não geram aviso. Teste: test_aviso_nome_de_job_sanitizado, com os dois nomes.
+3. trans_c3d20 corrigido pelo Luiz (321 nós): o deck e as temperaturas do CCX em t=5 s entraram em tests/fixtures/f6_luiz. A diferença máxima nos 321 nós é 4,216e-6 K, com a mesma tolerância dos outros transientes (1e-4 K). O deck anterior, que falhava por referenciar o nó 127, foi substituído pelo corrigido.
+
+Suíte completa no Docker edss/fenicsx:dev: 323 passaram, 0 falhas.
+Regressão de 0001–0008 e das rodas (--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10): idêntica à F6 aprovada (1157f55). Contra o dev 607bbbb, permanece apenas a diferença já conhecida do 0007. Rodas: ALWHEEL 1.5246356158785555 e RODAGEN 0.35310747627628364.

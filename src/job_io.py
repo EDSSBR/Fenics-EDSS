@@ -246,7 +246,11 @@ def step_output_base(output_dir: str, inp_path: str, step_num: int) -> str:
     # O VTKFile do dolfinx troca a extensao a partir do ultimo ponto do nome; um ponto
     # no nome do job (ex.: cp_0.5) truncava o .vtu/.pvtu (cp_0.vtu) e fazia NT, HFL e
     # RFL se sobrescreverem. Pontos do nome viram '_'.
-    base_name = base_name.replace(".", "_")
+    sanitized = base_name.replace(".", "_")
+    if sanitized != base_name and step_num == 1:
+        print(f"AVISO: nome do job sanitizado para os arquivos de saida: {base_name} -> {sanitized}. "
+              "Nomes diferentes podem gerar os mesmos arquivos na mesma pasta.", flush=True)
+    base_name = sanitized
     return os.path.join(directory, f"{base_name}_{step_num}")
 
 

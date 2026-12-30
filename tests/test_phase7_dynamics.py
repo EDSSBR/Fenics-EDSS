@@ -141,36 +141,34 @@ def test_modal_dynamic_ignora_damping_do_material(tmp_path):
 
 def test_ssd_ignora_damping_do_material(tmp_path):
     # *STEADY STATE DYNAMICS sem *MODAL DAMPING, com *DAMPING Rayleigh no material.
+    # Duas faixas afastadas das ressonancias (599,99; 696,49; 3719,75 Hz):
+    # 300 a 500 Hz e 800 a 1500 Hz. Referencia: CalculiX 2.23.
     r, out, log = _run("ssd_damping_material", tmp_path)
     assert r.returncode == 0, log
     assert "*DAMPING" in log and "ignorado em *STEADY STATE DYNAMICS" in log, log
-    hist = list(out.glob("*_ssd_history.csv"))
-    assert len(hist) == 1
-    header, fe = _read_csv(hist[0])
+    hist = [
+        out / "ssd_damping_material_2_ssd_history.csv",
+        out / "ssd_damping_material_3_ssd_history.csv",
+    ]
+    assert sorted(out.glob("*_ssd_history.csv")) == sorted(hist)
     _, ref = _read_csv(FIX / "ssd_damping_material_ccx.csv")
-    ir, ii = header.index("U3_13_re"), header.index("U3_13_im")
-    assert len(fe) == len(ref)
     compared = []
-    singular = 0
-    # Sem amortecimento a resposta na ressonancia exata e singular: o Fenics-EDSS
-    # grava NaN ou um valor enorme, e o CCX imprime um valor enorme de sinal
-    # arbitrario (limitacao conhecida, backlog). Esses pontos ficam fora.
-    finite_ref = sorted(max(abs(ur), abs(ui)) for _, ur, ui in ref if math.isfinite(ur))
-    typical = finite_ref[len(finite_ref) // 2]
-    for row, (f, ur, ui) in zip(fe, ref):
-        assert abs(row[0] - f) <= 5.000001e-7 * abs(f)
-        if max(abs(ur), abs(ui)) > 1e6 * typical:
-            singular += 1
-            continue
-        if not (math.isfinite(row[ir]) and math.isfinite(row[ii])):
-            # Ressonancia exata sem amortecimento: ponto singular (limitacao conhecida).
-            singular += 1
-            continue
-        compared += [(row[ir], ur), (row[ii], ui)]
-    assert singular <= 2
+    frequencies = []
+    for path in hist:
+        header, fe = _read_csv(path)
+        assert len(fe) == 8
+        ir, ii = header.index("U3_13_re"), header.index("U3_13_im")
+        for row in fe:
+            f, ur, ui = ref[len(frequencies)]
+            assert abs(row[0] - f) <= 5.000001e-7 * abs(f)
+            assert 300.0 <= row[0] <= 500.0 or 800.0 <= row[0] <= 1500.0
+            assert math.isfinite(row[ir]) and math.isfinite(row[ii]), (f, row[ir], row[ii])
+            frequencies.append(row[0])
+            compared += [(row[ir], ur), (row[ii], ui)]
+    assert len(frequencies) == len(ref) == 16
     scale = max(abs(b) for _, b in compared)
     error = max(abs(a - b) for a, b in compared) / scale
-    print(f"F7 ssd_damping_material: erro normalizado = {error:.6e}, singulares = {singular}")
+    print(f"F7 ssd_damping_material: erro normalizado = {error:.6e}")
     assert error <= TOL, error
 
 

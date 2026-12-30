@@ -98,10 +98,12 @@ def test_deformacao_termica_c3d8_com_gradiente(tmp_path, name):
     assert _max_diff_dir(tmp_path, name, "displacement") < TOL_U
 
 
-@pytest.mark.parametrize("name", ["trans_c3d4", "trans_c3d8", "trans_c3d10"])
+@pytest.mark.parametrize("name", ["trans_c3d4", "trans_c3d8", "trans_c3d10", "trans_c3d20"])
 def test_transiente_com_salto(tmp_path, name):
     """Temperatura anterior prescrita nos nos com *BOUNDARY dof 11 e capacidade C3D4 com 1 ponto."""
-    assert _max_diff_dir(tmp_path, name, "temperature") < TOL_T
+    error = _max_diff_dir(tmp_path, name, "temperature")
+    print(f"F6 {name}: erro maximo = {error:.6e} K")
+    assert error < TOL_T
 
 
 @pytest.mark.parametrize("name", ["steady_c3d8_kconst", "steady_c3d8_kT_plain"])
@@ -120,3 +122,23 @@ def test_nome_de_job_com_ponto(tmp_path):
     vtu = out / "cp_0_5_1_p0_000000.vtu"
     _read_vtu(vtu, "temperature")
     assert _max_diff(out, "cp_0.5", "temperature", vtu=vtu) < TOL_T
+
+
+@pytest.mark.parametrize("name", ["cp_0.5", "cp_0_5"])
+def test_aviso_nome_de_job_sanitizado(tmp_path, name):
+    """Aviso apenas quando a sanitizacao altera o nome do job."""
+    p = tmp_path / (name + ".inp")
+    p.write_text((FIX / "cp_0.5.inp").read_text(encoding="utf-8"), encoding="utf-8")
+    out = tmp_path / "out"
+    res = subprocess.run([sys.executable, str(ROOT / "src" / "run_from_inp.py"), str(p),
+                          "--output-dir", str(out)], capture_output=True, text=True)
+    log = res.stdout + res.stderr
+    assert res.returncode == 0, log
+    avisos = [line for line in log.splitlines() if "nome do job sanitizado" in line]
+    if name == "cp_0.5":
+        assert len(avisos) == 1, log
+        assert avisos[0].startswith("AVISO:")
+        assert "cp_0.5 -> cp_0_5" in avisos[0]
+    else:
+        assert not avisos, log
+    assert (out / "cp_0_5_1_p0_000000.vtu").is_file()
