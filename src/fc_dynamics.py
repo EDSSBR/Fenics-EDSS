@@ -581,5 +581,103 @@ def run_modal_dynamic_step(model, step, output_base, ctx, state, debug=0):
     return uh, extra
 
 
+def _ssd_grid(fmin, fmax, ndata, bias, eig_hz):
+    if ndata < 2:
+        ndata = 20
+    if bias < 1.0:
+        bias = 3.0
+    freq = [fmin]
+    if abs(fmax - fmin) < 1e-10:
+        return [fmin]
+    e = sorted(eig_hz)
+    nd = 0
+    prev = None
+    for val in e:
+        if prev is not None and abs(val - prev) < 1e-5:
+            prev = val
+            continue
+        prev = val
+        if val >= fmin:
+            if val <= fmax:
+                for j in range(1, ndata):
+                    y = -1.0 + 2.0 * j / (ndata - 1)
+                    if abs(y) < 1e-10:
+                        freq.append((freq[nd] + val) / 2.0)
+                    else:
+                        freq.append((freq[nd] + val) / 2.0 + (val - freq[nd]) * abs(y) ** (1.0 / bias) * y / (2.0 * abs(y)))
+                nd += ndata - 1
+            else:
+                break
+    for j in range(1, ndata):
+        y = -1.0 + 2.0 * j / (ndata - 1)
+        if abs(y) < 1e-10:
+            freq.append((freq[nd] + fmax) / 2.0)
+        else:
+            freq.append((freq[nd] + fmax) / 2.0 + (fmax - freq[nd]) * abs(y) ** (1.0 / bias) * y / (2.0 * abs(y)))
+    nd += ndata
+    return freq[:nd + 1] if len(freq) > nd + 1 else freq
+
+
 def run_steady_state_step(model, step, output_base, ctx, state, debug=0):
-    raise FCProfileError("L{0}: *STEADY STATE DYNAMICS ainda nao implementado nesta etapa.".format(step.dyn_line))
+    """*STEADY STATE DYNAMICS harmonico por superposicao modal (steadystate.c do ccx 2.23)."""
+    mark_solver_started()
+    sysd = _prepare(ctx, model, step)
+    omegas, vecs, n_red_f = _modal_basis(ctx, model, state)
+    if n_red_f != sysd["n_red"]:
+        raise FCProfileError("L{0}: *STEADY STATE DYNAMICS com apoios diferentes do passo *FREQUENCY nao implementado.".format(step.dyn_line))
+    Phi = np.column_stack(vecs)
+    zeta = _zeta_modes(step, model, omegas)
+    loads = step.step_loads_only
+    dd = step.dyn_data
+    fmin, fmax = float(dd[0]), float(dd[1])
+    ndata = int(dd[2]) if len(dd) > 2 and dd[2] is not None else 20
+    bias = float(dd[3]) if len(dd) > 3 and dd[3] is not None else 3.0
+    eig_hz = [w / (2.0 * math.pi) for w in omegas]
+    grid = _ssd_grid(fmin, fmax, ndata, bias, eig_hz)
+    table = _node_table(ctx, model, sysd)
+    header = ["frequency_hz"]
+    for nid, _d in table:
+        header += ["U{0}_{1}_re".format(c, nid) for c in (1, 2, 3)]
+    for nid, _d in table:
+        header += ["U{0}_{1}_im".format(c, nid) for c in (1, 2, 3)]
+    rows = []
+    last = None
+    for fhz in grid:
+        Om = 2.0 * math.pi * fhz
+        # amplitude em funcao da frequencia (ciclos/tempo)
+        f = _load_at(ctx, model, step, sysd, fhz, fhz, loads)
+        pm = Phi.T @ f
+        qr = np.zeros(len(omegas))
+        qi = np.zeros(len(omegas))
+        for i, w in enumerate(omegas):
+            fric = 2.0 * w * zeta[i]
+            den = (w * w - Om * Om) ** 2 + fric * fric * Om * Om
+            qr[i] = pm[i] * (w * w - Om * Om) / den
+            qi[i] = -pm[i] * fric * Om / den
+        ur = Phi @ qr
+        ui = Phi @ qi
+        vals = ["{0:.10e}".format(fhz)]
+        for arr in _rows_nodes(sysd, table, ur):
+            vals += ["{0:.10e}".format(x) for x in arr]
+        for arr in _rows_nodes(sysd, table, ui):
+            vals += ["{0:.10e}".format(x) for x in arr]
+        rows.append(vals)
+        last = ur
+    path = output_base + "_ssd_history.csv"
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(",".join(header) + chr(10))
+        for r_ in rows:
+            fh.write(",".join(r_) + chr(10))
+    _e, u_sol = _expand(sysd, last)
+    from dolfinx import fem
+    uh = fem.Function(ctx.V)
+    uh.x.array[:] = u_sol
+    uh.x.scatter_forward()
+    uh.name = "displacement_real"
+    from job_io import write_vtk_function
+    write_vtk_function(ctx.domain.comm, uh, output_base, debug=debug)
+    extra = {"analysis": "steady state dynamics", "honored": ["U"],
+             "artifacts": [{"path": path, "field": "U"}],
+             "u_max": float(np.max(np.abs(u_sol))) if u_sol.size else 0.0,
+             "history": path, "frequencies_hz_ssd": [float(x) for x in grid]}
+    return uh, extra

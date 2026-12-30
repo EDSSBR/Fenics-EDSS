@@ -41,7 +41,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*MOHR COULOMB` | recusada | 8 | 0057 - MOHR_COULOMB_mohr1 |
 | `*MOHR COULOMB HARDENING` | recusada | 8 | 0057 - MOHR_COULOMB_mohr1 |
 | `*CREEP` | recusada | 8 | 0053 - CREEP_beamcr4 |
-| `*DAMPING` | recusada | 7 | 0045 - DAMPING_dashpot6 |
+| `*DAMPING` | implementada (Rayleigh, em *DYNAMIC) | 7 | 0045 - DAMPING_dashpot6 |
 | `*CONDUCTIVITY` | parcial (isotrópica) | existente | 0007 - Beam_thermal |
 | `*SPECIFIC HEAT` | recusada | 6 | 0035 - SPECIFIC_HEAT_ring4 |
 | `*CHANGE MATERIAL` | recusada | 11 | 0070 - CHANGE_MATERIAL_anipla5 |
@@ -112,9 +112,9 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*HEAT TRANSFER` | parcial (só STEADY STATE) | existente; transiente em 6 | 0007 - Beam_thermal |
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | recusada | 6 | 0040 - UNCOUPLED_TEMP_DISP_thermomech2 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | recusada | 6 | 0035 - SPECIFIC_HEAT_ring4 |
-| `*DYNAMIC` | recusada | 7 | 0042 - DYNAMIC_dyncube |
-| `*MODAL DYNAMIC` | recusada | 7 | 0043 - MODAL_DYNAMIC_dashpot1 |
-| `*STEADY STATE DYNAMICS` | recusada | 7 | 0044 - STEADY_STATE_DYNAMICS_shellf2 |
+| `*DYNAMIC` | parcial (DIRECT implicito; explicito e automatico recusados) | 7 | 0042 - DYNAMIC_dyncube |
+| `*MODAL DYNAMIC` | implementada | 7 | 0043 - MODAL_DYNAMIC_dashpot1 |
+| `*STEADY STATE DYNAMICS` | parcial (harmonico) | 7 | 0044 - STEADY_STATE_DYNAMICS_shellf2 |
 | `*COMPLEX FREQUENCY` | recusada | 7 | 0047 - COMPLEX_FREQUENCY_rotor |
 | `*VISCO` | recusada | 8 | 0053 - CREEP_beamcr4 |
 | `*GREEN` | recusada | 11 | 0078 - GREEN_green1 |
@@ -139,7 +139,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*RADIATE` | recusada | 6 | 0039 - RADIATE_oneel8ra |
 | `*VIEWFACTOR` | recusada | 6 | 0041 - VIEWFACTOR_furnace |
 | `*BASE MOTION` | recusada | 7 | 0046 - BASE_MOTION_beamdy7bm |
-| `*MODAL DAMPING` | recusada | 7 | 0044 - STEADY_STATE_DYNAMICS_shellf2 |
+| `*MODAL DAMPING` | implementada (Rayleigh e direto) | 7 | 0044 - STEADY_STATE_DYNAMICS_shellf2 |
 | `*INITIAL STRAIN INCREASE` | recusada | 11 | 0034 - INITIAL_CONDITIONS_INITIAL_STRAIN_INCREASE_inistrain2 |
 
 ### Saídas
