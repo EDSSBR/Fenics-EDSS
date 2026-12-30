@@ -101,3 +101,9 @@
 - Conflitos resolvidos preservando F6 (validação térmica), F7 e F8 (recusas cruzadas, `run_plastic_step`): `src/inp_capabilities.py`, `src/run_from_inp.py` (ordem NLGEOM, plástico, contato, linear), `docs/PLANO_AGILE_CARTAS_CCX.md` e `tests/test_inp_generico.py` (`*CREEP` e `*GAP` recusados; `*TIE` e `*PLASTIC` implementados).
 - Ajuste de integração: a recusa de `*STATIC, DIRECT` da F9 fora de contato passou a aceitar `DIRECT` também em passos NLGEOM ou com `*PLASTIC` (F8).
 - Suíte completa: **367 passed, 0 failed**. Regressão 0001–0008: 8/8 exit 0, `u_max` idêntico à referência. Rodas (`--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10`): ALWHEEL-STATIC-02 `u_max = 1.5246356158785555`; DEMO-RODAGEN-STATIC-02 `u_max = 0.35310747627628364`; ambas iguais à referência.
+
+## Aprovação (30/12/2026 20:49)
+
+Fase 9 aprovada pelo Luiz em f0f0d00: 7 decks pela CLI com exit 0, VTU e manifesto; CLEARANCE em 4 incrementos como o CCX; contato plano com e sem SMALL SLIDING com Fn igual ao CCX em todos os incrementos; indentador Fn 76,153 / 210,388; U entre 6e-8 e 1,5e-7; 369 passed.
+
+Backlog adicional: a CLI grava só o U final; os incrementos de contato também devem ir para o VTU/PVD.
