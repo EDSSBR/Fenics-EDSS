@@ -320,6 +320,7 @@ class NodalTemperature:
     line: int = 0
 
 
+@dataclass
 class ShellSection:
     elset: str
     material: str

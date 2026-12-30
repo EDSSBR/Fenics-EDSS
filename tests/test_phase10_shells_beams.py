@@ -177,6 +177,27 @@ def test_plate_clamped_timoshenko(tmp_path, etype, nx, tol):
     assert abs(wc - w_ref) / w_ref < tol
 
 
+@pytest.mark.parametrize("bc,w_ref", [
+    ("SS", 2.112422),  # Navier
+    ("C", 0.657966),   # Timoshenko, placa engastada
+])
+def test_s3_plate_convergence(tmp_path, bc, w_ref):
+    # Decisão do Luiz (F10): S3/DSG3 em malha grossa é limitação conhecida;
+    # a partir de 16x16 o erro deve ser <= 5% e decrescer com o refino.
+    errors = []
+    for nx in (8, 16, 32):
+        dk, cn = _make_plate_deck("S3", nx, bc=bc)
+        (out, extra), _ = _write_and_run(tmp_path, f"s3_conv_{bc}_{nx}", dk)
+        wc = float(out["u"][6 * out["nid_to_idx"][cn] + 2])
+        err = (wc - w_ref) / w_ref
+        errors.append(abs(err))
+        print(f"S3-CONV bc={bc} mesh={nx}x{nx} w={wc:.6f} ref={w_ref:.6f} err={100.0 * err:+.2f}%")
+        assert any(a["kind"] == "vtu" and os.path.exists(a["path"]) for a in extra["artifacts"])
+        if nx >= 16:
+            assert abs(err) <= 0.05, (bc, nx, wc, w_ref, err)
+    assert errors[0] > errors[1] > errors[2], (bc, errors)
+
+
 @pytest.mark.parametrize("etype,nx", [("S4", 16), ("S8R", 8)])
 def test_scordelis_lo_roof(tmp_path, etype, nx):
     R, halfL, th_max, t = 25.0, 25.0, math.radians(40.0), 0.25
@@ -512,3 +533,28 @@ def test_phase10_strict_refusals_d1(tmp_path, case, deck):
     with pytest.raises(InpNotImplementedError):
         validate_capabilities(model)
 
+
+
+@pytest.mark.parametrize("case,material_extra,model_extra,step_extra,card", [
+    ("plastic", "*PLASTIC\n250, 0\n300, 0.1\n", "", "", "*PLASTIC"),
+    ("temperature", "*EXPANSION\n1.2e-5\n", "", "*TEMPERATURE\n1, 100\n", "*TEMPERATURE"),
+    ("initial_temperature", "", "*INITIAL CONDITIONS, TYPE=TEMPERATURE\n1, 20\n", "", "*INITIAL CONDITIONS"),
+    ("peeq", "", "", "*EL PRINT, ELSET=EALL\nPEEQ\n", "PEEQ"),
+])
+def test_structural_refuses_cross_phase_features_cli(tmp_path, case, material_extra, model_extra, step_extra, card):
+    import subprocess
+
+    dk, _ = _make_beam_deck("B31", 2, 100.0, "RECT", (10.0, 5.0))
+    dk = dk.replace("*BEAM SECTION", material_extra + model_extra + "*BEAM SECTION")
+    dk = dk.replace("*END STEP", step_extra + "*END STEP")
+    inp = tmp_path / f"{case}.inp"
+    inp.write_text(dk, encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-B", os.path.join(REPO, "src", "run_from_inp.py"), str(inp),
+         "--output-dir", str(tmp_path / "out")],
+        capture_output=True, text=True,
+    )
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    text = proc.stdout + proc.stderr
+    assert card in text and "cascas/vigas" in text, text
+    assert not list((tmp_path / "out").glob("**/*.vtu"))

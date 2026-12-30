@@ -1,8 +1,8 @@
 # Fase 10 — Cascas e Vigas Nativas no FEniCS (D4)
 
 **Data:** 30/12/2026  
-**Branch:** `fase10` (criada a partir de `607bbbb`; rebase posterior sobre `dev` após validação do Luiz)  
-**Decisões aplicadas:** D1 (recusa estrita antes do solve), D4 (formulação nativa sem expansão para sólido), D8 (unidades mm–N–ton–s), D9 (tolerância 1% contra referência analítica e até 5% contra elementos de formulação distinta como o CCX expandido).
+**Branch:** `fase10` (criada a partir de `607bbbb`; rebaseada sobre `dev` `b9e89b0`, preservando F6 térmica, F7 dinâmica e F8 não linear)  
+**Decisões aplicadas:** D1 (recusa estrita antes do solve), D4 (formulação nativa sem expansão para sólido), D8 (unidades mm–N–ton–s), D9 (critério da F10 definido com o Luiz: ≤5% contra a referência analítica ou benchmark).
 
 ---
 
@@ -43,23 +43,27 @@ Continuam recusados com mensagem explícita citando carta, parâmetro e linha:
 - `NLGEOM` em cascas e vigas;
 - Materiais ortotrópicos/anisotrópicos ou hiperelásticos em cascas/vigas (apenas `*ELASTIC` isotrópico);
 - Seções de viga fora de `RECT`, `CIRC`, `PIPE` (ex.: `BOX`, `GENERAL`);
-- Procedimentos térmicos/dinâmicos temporais em cascas/vigas (apenas `*STATIC`, `*FREQUENCY`, `*BUCKLE`).
+- Procedimentos térmicos/dinâmicos temporais em cascas/vigas (apenas `*STATIC`, `*FREQUENCY`, `*BUCKLE`);
+- `*PLASTIC` e saída `PEEQ`, `*TEMPERATURE`, `*INITIAL CONDITIONS` e fluxos térmicos em cascas/vigas, acrescentados à verificação após o rebase sobre F6/F8.
 
 ---
 
 ## 3. Validação Numérica (Analítico vs Fenics-EDSS Nativo vs CCX 2.23)
 
-> **Nota D9:** Como o CCX 2.23 expande cascas e vigas para sólidos 3D, a comparação direta contra o CCX tem critério de 5% (formulações distintas), enquanto a comparação da formulação nativa contra soluções analíticas de placas/vigas tem critério de 1% (malhas convergidas).
+> **Critério da F10 (D9, decisão do Luiz):**
+> - A referência **principal** é a solução analítica ou o benchmark (Navier, placa engastada de Timoshenko, Scordelis-Lo, viga de Timoshenko), com erro **≤5%**.
+> - O CCX 2.23 expandido para sólido entra **somente como verificação cruzada**, também com **≤5%**.
+> - A precisão de impressão vale **somente para a regressão interna**.
 
 | Benchmark | Elemento / Malha | Analítico / Ref. | Fenics-EDSS (nativo) | Erro vs Analítico | CCX 2.23 (expandido) | Dif. Fenics vs CCX |
 |---|---|---:|---:|---:|---:|---:|
-| Placa quadrada apoiada (Navier, $w_c$, mm) | S4 (12×12) | 2,112422 | 2,111092 | −0,06% | 1,971237 | +7,10% *(CCX S4→C3D8I)* |
+| Placa quadrada apoiada (Navier, $w_c$, mm) | S4 (12×12) | 2,112422 | 2,111092 | −0,06% | 1,971237 | +7,10% *(diferença devida à expansão do CCX S4→C3D8I, não ao Fenics-EDSS)* |
 | Placa quadrada apoiada (Navier, $w_c$, mm) | S8R (8×8) | 2,112422 | 2,113347 | +0,04% | 2,113006 | +0,02% |
 | Placa quadrada apoiada (Navier, $w_c$, mm) | S8 (8×8) | 2,112422 | 2,113302 | +0,04% | — | — |
 | Placa quadrada apoiada (Navier, $w_c$, mm) | S6 (8×8) | 2,112422 | 2,089101 | −1,10% | — | — |
-| Placa quadrada apoiada (Navier, $w_c$, mm) | S3 (8×8) | 2,112422 | 1,994350 | −5,59% | — | — |
-| Placa quadrada engastada (Timoshenko, $w_c$, mm) | S4 (12×12) | 0,657966 | 0,655869 | −0,32% | 0,579000 | +13,28% *(CCX S4→C3D8I)* |
-| Placa quadrada engastada (Timoshenko, $w_c$, mm) | S8R (8×8 / 12×12) | 0,657966 | 0,654446 / 0,659005 | −0,54% / +0,16% | 0,620317 *(8×8)* | +5,50% *(borda sólida CCX)* |
+| Placa quadrada apoiada (Navier, $w_c$, mm) | S3 (8×8) | 2,112422 | 1,994350 | −5,59% *(limitação conhecida, ver 3.1)* | — | — |
+| Placa quadrada engastada (Timoshenko, $w_c$, mm) | S4 (12×12) | 0,657966 | 0,655869 | −0,32% | 0,579000 | +13,28% *(diferença devida à expansão do CCX S4→C3D8I, não ao Fenics-EDSS)* |
+| Placa quadrada engastada (Timoshenko, $w_c$, mm) | S8R (8×8 / 12×12) | 0,657966 | 0,654446 / 0,659005 | −0,54% / +0,16% | 0,620317 *(8×8)* | +5,50% *(expansão do CCX para sólido: borda sólida engastada; não é erro do Fenics-EDSS)* |
 | Placa quadrada engastada (Timoshenko, $w_c$, mm) | S6 (12×12) | 0,657966 | 0,652969 | −0,76% | — | — |
 | Placa quadrada engastada (Timoshenko, $w_c$, mm) | S3 (12×12) | 0,657966 | 0,628459 | −4,49% | — | — |
 | **Cilindro de Scordelis-Lo** ($u_z$ borda livre) | S4 (16×16) | −0,3024 | −0,299675 | −0,90% | *(over-constr. CCX)* | — |
@@ -74,9 +78,26 @@ Continuam recusados com mensagem explícita citando carta, parâmetro e linha:
 | Viga balanço Modal ($f_1$, Hz) | B31 (10 el.) | 8,3552 | 8,3545 | −0,008% | 8,4666 *(B32)* | −1,32% |
 | Viga balanço Flambagem ($P_{cr}$, N) | B31 (10 el.) | 863,5904 | 863,5358 | −0,006% | 875,9494 *(B32)* | −1,42% |
 
+### 3.1 Limitação conhecida: S3 (DSG3) em malha grossa
+
+O triângulo linear **S3 (DSG3)** fica rígido demais em malhas grossas. Na placa 8×8 (cada célula dividida em dois triângulos), o erro supera 5%: −5,59% na placa apoiada e −11,30% na placa engastada. Isso é uma **limitação conhecida**. Recomenda-se ao usuário preferir **S4 ou S8R**; se usar S3, refinar a malha e verificar a convergência.
+
+| Placa | Elemento / Malha | Referência (mm) | Fenics-EDSS S3 (mm) | Erro | Critério |
+|---|---|---:|---:|---:|---|
+| Apoiada (Navier) | S3 (8×8) | 2,112422 | 1,994350 | −5,59% | informativo (malha grossa) |
+| Apoiada (Navier) | S3 (16×16) | 2,112422 | 2,083927 | −1,35% | ≤5%, atende |
+| Apoiada (Navier) | S3 (32×32) | 2,112422 | 2,106469 | −0,28% | ≤5%, atende |
+| Engastada (Timoshenko) | S3 (8×8) | 0,657966 | 0,583604 | −11,30% | informativo (malha grossa) |
+| Engastada (Timoshenko) | S3 (16×16) | 0,657966 | 0,642920 | −2,29% | ≤5%, atende |
+| Engastada (Timoshenko) | S3 (32×32) | 0,657966 | 0,655826 | −0,33% | ≤5%, atende |
+
+O erro diminui a cada refino. O teste `test_s3_plate_convergence` exige erro ≤5% a partir de 16×16 e redução monotônica do erro nas duas placas.
+
 ---
 
 ## 4. Suíte de Testes e Regressão
+
+### Resultados iniciais (antes do rebase)
 
 - **Suíte completa no Docker (`edss/fenicsx:dev`):** **337 passed, 0 failed** (312 anteriores + 25 novos em `tests/test_phase10_shells_beams.py`).
 - **Regressão exemplos 0001–0008:** todos os 8 exemplos passaram com resultados idênticos à linha de base.
@@ -84,9 +105,19 @@ Continuam recusados com mensagem explícita citando carta, parâmetro e linha:
   - `ALWHEEL-STATIC-02.inp`: `u_max = 1.5246356158785555` (ref `1.5246356158785555`, diff `0.000e+00`).
   - `DEMO-RODAGEN-STATIC-02.inp`: `u_max = 0.35310747627628364` (ref `0.35310747627628364`, diff `0.000e+00`).
 
+### Verificação após rebase sobre dev b9e89b0
+
+Conflitos do rebase em src/inp_capabilities.py, src/inp_parser.py e src/run_from_inp.py, resolvidos mantendo F6, F7, F8 e F10.
+
+- **Suíte completa no Docker (edss/fenicsx:dev, montagem em /app):** **379 passed, 0 failed** (348 da dev + 31 da Fase 10, incluindo 6 novos nesta rodada).
+- **Regressão exemplos 0001–0008:** 8/8 com exit 0; passos, VTU e reações idênticos à referência da dev b9e89b0.
+- **Rodas (--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10):**
+  - ALWHEEL-STATIC-02.inp: u_max = 1.5246356158785555 (idêntico).
+  - DEMO-RODAGEN-STATIC-02.inp (refino): u_max = 0.35310747627628364 (idêntico).
+
 ---
 
 ## 5. Pendências / Backlog
 
 - Treliças (`T3D2`, `T3D3`), `*NODAL THICKNESS`, `OFFSET != 0`, casca composta (`COMPOSITE`), `*MEMBRANE SECTION`, conexão casca + sólido e `NLGEOM` estrutural permanecem recusados por D1 para fases futuras.
-- Rebase da branch `fase10` sobre o `dev` atual (`b9e89b0`) após validação do Luiz.
+- Validação final do Luiz e merge da branch `fase10` em `dev`.

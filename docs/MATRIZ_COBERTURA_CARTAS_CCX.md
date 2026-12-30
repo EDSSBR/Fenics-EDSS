@@ -59,7 +59,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*MASS` | recusada | 2 | 0021 - MASS_mass3 |
 | `*PRE-TENSION SECTION` | recusada | 2 | 0022 - PRETENSION_SECTION_pret2 |
 | `*DASHPOT` | recusada | 7 | 0043 - MODAL_DYNAMIC_dashpot1 |
-| `*SHELL SECTION` | parcial (Fase 10: isotrópica, OFFSET=0, S3/S4/S4R/S6/S8/S8R; COMPOSITE/OFFSET!=0/NODAL THICKNESS recusados) | 10 | 0066 - SHELL_SECTION_shell1 |
+| `*SHELL SECTION` | parcial (Fase 10: isotrópica, OFFSET=0, S3/S4/S4R/S6/S8/S8R; COMPOSITE/OFFSET!=0/NODAL THICKNESS recusados; S3 em malha grossa é limitação conhecida, preferir S4/S8R) | 10 | 0066 - SHELL_SECTION_shell1 |
 | `*BEAM SECTION` | parcial (Fase 10: RECT/CIRC/PIPE, OFFSET=0, B31/B32/B32R; outras seções/OFFSET!=0 recusados) | 10 | 0067 - BEAM_SECTION_beammix |
 | `*MEMBRANE SECTION` | recusada | 10 | 0068 - MEMBRANE_SECTION_membrane2 |
 | `*GAP` | recusada | 9 | 0064 - GAP_gap2 |

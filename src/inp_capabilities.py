@@ -1176,6 +1176,23 @@ def validate_capabilities(model) -> None:
             if step.analysis_type not in ("static", "frequency", "buckle"):
                 errors.append("Passo {0}: procedimento '{1}' em cascas/vigas nao implementado na Fase 10 (use STATIC, FREQUENCY ou BUCKLE).".format(
                     n, step.analysis_type))
+        # Integracao com F6/F8: nao ignorar silenciosamente efeitos ainda nao implementados em cascas/vigas.
+        for ln_s, header_s in rec.keywords:
+            key_s = normalize_keyword(header_s)
+            params_s = [x.strip() for x in header_s.split(",")[1:]]
+            if key_s in ("PLASTIC", "TEMPERATURE", "CFLUX", "DFLUX", "FILM"):
+                errors.append("L{0}: *{1} em cascas/vigas nao implementado na Fase 10 (apenas analise linear elastica). Cartao: {2}".format(
+                    ln_s, key_s, header_s.strip()))
+            elif key_s == "INITIAL CONDITIONS":
+                errors.append("L{0}: *INITIAL CONDITIONS em cascas/vigas nao implementado na Fase 10. Parametro: {1}".format(
+                    ln_s, ", ".join(params_s) if params_s else "TYPE"))
+            elif key_s == "EXPANSION" and any(k in ("TEMPERATURE", "INITIAL CONDITIONS") for k in keys_seen):
+                errors.append("L{0}: *EXPANSION com temperatura em cascas/vigas nao implementado na Fase 10.".format(ln_s))
+        for req_s in rec.requests:
+            if "PEEQ" in req_s.fields:
+                cname_s = req_s.kind.upper().replace("_", " ")
+                errors.append("L{0}: campo 'PEEQ' em *{1} nao implementado para cascas/vigas na Fase 10.".format(
+                    req_s.line, cname_s))
         for mat in model.materials.values():
             if getattr(mat, "hyperelastic", False):
                 errors.append("*HYPERELASTIC em cascas/vigas nao implementado na Fase 10 (apenas *ELASTIC isotropico).")
