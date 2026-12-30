@@ -141,6 +141,7 @@ class OutputRequest:
     elset: Optional[str] = None
     totals_only: bool = False
     line: int = 0
+    global_system: Optional[str] = None  # F4.1: GLOBAL=YES/NO de *EL PRINT/*EL FILE
 
 
 @dataclass

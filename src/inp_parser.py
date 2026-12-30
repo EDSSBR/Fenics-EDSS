@@ -1284,7 +1284,8 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 if s and not s.startswith("**"):
                     fields.extend([x.strip().upper() for x in s.split(",") if x.strip()])
                 i += 1
-            fc_record.requests.append(OutputRequest("el_file", fields, line=req_line))
+            fc_record.requests.append(OutputRequest("el_file", fields, line=req_line,
+                                                   global_system=_param_val(line, "GLOBAL")))
             continue
 
         if key == "NODE PRINT":
@@ -1316,7 +1317,8 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                     fields.extend([x.strip().upper() for x in s.split(",") if x.strip()])
                 i += 1
             fc_record.requests.append(
-                OutputRequest("el_print", fields, elset=elset_name, line=req_line)
+                OutputRequest("el_print", fields, elset=elset_name, line=req_line,
+                              global_system=_param_val(line, "GLOBAL"))
             )
             continue
 

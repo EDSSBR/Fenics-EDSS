@@ -41,7 +41,7 @@ Resultados de 0017, 0019, 0020 e dos sintéticos da F2 inalterados: 0017 |U|máx
 - *NODE, SYSTEM=: o CCX não tem esse parâmetro (nodes.f emite "*WARNING reading *NODE: parameter not recognized" e lê as coordenadas como cartesianas). Continua recusado.
 - *ORIENTATION definida por *DISTRIBUTION (0030 beampo4) e a carta *DISTRIBUTION.
 - *ORIENTATION, DEFINITION=COORDINATES (sintaxe Abaqus do 0028): o CCX só avisa e ignora; pela D1 continua recusado.
-- *NODE PRINT e *NODE FILE com GLOBAL diferente de YES: GLOBAL=NO (inclusive com orientação local por *TRANSFORM), vazio ou inválido. A saída continua sendo global, como em *EL PRINT. *EL FILE com GLOBAL= continua recusado.
+- *NODE PRINT e *NODE FILE com GLOBAL diferente de YES: GLOBAL=NO (inclusive com orientação local por *TRANSFORM), vazio ou inválido. A saída nodal continua sendo global. Em *EL PRINT e *EL FILE, GLOBAL=YES e GLOBAL=NO são aceitos desde a F4.1; somente valores vazios ou inválidos são recusados.
 - Ortotrópico/anisotrópico com NLGEOM.
 - Tipos de *ELASTIC desconhecidos.
 
@@ -91,7 +91,6 @@ Observação: o CCX imprime deslocamentos de nós transformados no sistema local
 - *TRANSFORM com NLGEOM não validado.
 - MPC, molas e equações em nós com *TRANSFORM não foram testados.
 - Reações em nós com *BOUNDARY local são calculadas no sistema global.
-- O campo cauchy_stress do VTU é gravado no sistema GLOBAL (src/run_from_inp.py, linhas ~608-612). O *EL PRINT do CCX usa GLOBAL=NO por padrão e grava no sistema da *ORIENTATION (sufixo CYL no cilíndrico). Rotacionando para o mesmo sistema, a diferença fica em ~0,1%, que é a diferença entre a média na célula e os pontos de integração. Fica para uma fase futura gravar também no sistema local quando houver GLOBAL=NO.
 - Saída nodal no sistema local para *NODE PRINT e *NODE FILE com GLOBAL=NO: não implementada, continua recusada.
 
 ## 9. Rebase sobre dev (0be51ed)
@@ -121,3 +120,44 @@ A suíte, os 13 casos contra o CCX e a regressão foram executados em d7d6ecf. O
 Os dois itens de backlog não bloqueantes foram tratados: a saída cauchy_stress do VTU está documentada na seção 8, e *NODE PRINT / *NODE FILE passaram a aceitar GLOBAL=YES.
 
 Suíte completa no Docker edss/fenicsx:dev após estes ajustes: **265 passed**, 0 falhas (255 anteriores + 10 casos novos).
+
+## F4.1 — saída no sistema local
+
+### Decisão do Valdir (30/12/2026, 13:18 e 13:19, horário de Brasília)
+
+Com material ortotrópico ou anisotrópico e *ORIENTATION, as tensões são sempre armazenadas no sistema local. No VTU, grava-se sempre cauchy_stress_local para os elementos com ORIENTATION, inclusive com GLOBAL=YES, e mantém-se cauchy_stress em global para o ParaView. O mesmo vale para a deformação. GLOBAL=YES/NO muda somente o sistema da saída equivalente ao .dat (*EL PRINT/*EL FILE), como no CCX. Elementos sem ORIENTATION continuam em global.
+
+### Implementação
+
+Novo módulo src/fc_local_output.py. Cada tensor é girado em cada ponto de integração do CCX: T_local = R^T T_global R. No sistema cilíndrico, os eixos radial, tangencial e axial são avaliados no próprio ponto.
+
+- VTU: cauchy_stress e strain continuam no sistema global. Quando há *ORIENTATION, são acrescentados cauchy_stress_local e strain_local, em qualquer valor de GLOBAL. Esses campos são a média dos valores girados nos pontos de integração. Elementos sem *ORIENTATION recebem neles os mesmos valores globais. Modelos sem nenhuma *ORIENTATION mantêm a saída anterior.
+- Arquivo equivalente ao .dat: <deck>_<passo>_elprint.dat, com tensão e deformação em cada ponto de integração. No *EL PRINT, sem GLOBAL ou com GLOBAL=NO, a saída é local e leva o nome da orientação no fim da linha (por exemplo, CYL); com GLOBAL=YES, é global.
+- *EL FILE também aceita GLOBAL=YES/NO. Como no CCX 2.23, o padrão do *EL FILE é global (noelfiles.f), diferente do padrão local do *EL PRINT (elprints.f). Havendo *EL PRINT, ele define o arquivo; sem *EL PRINT, vale o *EL FILE. Em vários passos, cada passo usa o pedido ativo naquele passo.
+- Não é gerado um .frd separado. Material ortotrópico ou anisotrópico com NLGEOM continua recusado; a saída local cobre a estática linear.
+
+### Validação contra o CCX 2.23
+
+Anel C3D8 do Luiz, com ENGINEERING CONSTANTS e pressão interna de 10 MPa: 12 elementos e 8 pontos de integração por elemento, total de 96 pontos por campo. Comparação ponto a ponto entre *_elprint.dat e o .dat do CCX 2.23 (ubuntu-calculix:condaforge-2.23), com os dois solvers executados novamente. O erro de cada componente é max|Fenics-EDSS − CCX| dividido pelo maior valor absoluto de todas as componentes daquele campo no CCX.
+
+No elemento 1, ponto de integração 1, da orientação cilíndrica com GLOBAL=NO, os dois solvers imprimem a tensão (Srr, Sθθ, Szz, Srθ, Srz, Sθz) = (−6.273564, 54.26509, 0.1917152, −1.952648, −0.09203187, 0.004430728) MPa. A deformação no mesmo ponto é (−1.656515E-04, 6.906647E-04, −1.898429E-04, −3.254413E-05, −1.840637E-06, 1.107682E-07).
+
+| Orientação | *EL PRINT | Sistema | XX | YY | ZZ | XY | XZ | YZ |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Cilíndrica | GLOBAL=NO | local (CYL) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Cilíndrica | GLOBAL=YES | global | 0 | 0 | 0 | 0 | 0 | 0 |
+| Retangular | GLOBAL=NO | local | 0 | 0 | 0 | 0 | 0 | 0 |
+| Retangular | GLOBAL=YES | global | 0 | 0 | 0 | 0 | 0 | 0 |
+| Retangular girada 30° | GLOBAL=NO | local | 0 | 0 | 0 | 0 | 0 | 0 |
+| Retangular girada 30° | GLOBAL=YES | global | 0 | 0 | 0 | 0 | 0 | 0 |
+| Cilíndrica | sem GLOBAL | local (CYL) | 0 | 0 | 0 | 0 | 0 | 0 |
+
+Os erros acima são zero porque os valores impressos (7 algarismos significativos, formato .6E) são idênticos em todas as seis componentes, tanto para tensão quanto para deformação. Os nomes das orientações no fim das linhas também coincidem com o CCX.
+
+No VTU, a precisão é completa. Comparando cada célula com a média dos mesmos pontos de integração do .dat do CCX, nos 7 casos, o maior erro normalizado foi 4,49e-8 em cauchy_stress_local e 5,06e-8 em strain_local. Os campos locais do VTU não mudaram com GLOBAL=YES.
+
+### Suíte, regressão e app
+
+- Suíte completa no Docker edss/fenicsx:dev: **279 passed**, 0 falhas (265 anteriores + 14 da F4.1 em tests/test_phase41_local_output.py). O teste da F0 que recusava *EL FILE, GLOBAL=YES passou a verificar a recusa de um valor inválido.
+- Regressão 0001–0008 e duas rodas: manifestos dos passos e VTU/JSON idênticos byte a byte à linha de base /tmp/mike-mdf15-reg. Rodas com --profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10: ALWHEEL |U|máx 1,5246356158785555 e RODAGEN |U|máx 0,35310747627628364.
+- FemEDSS-app: o código do app não foi alterado. Em um container isolado, o FenicsService e a geração do pacote ParaView funcionaram com saída local, com GLOBAL=YES e sem orientação. O pacote convertido do app continua exibindo os campos globais, lidos por nome exato; os campos locais ficam nos VTU e o *_elprint.dat entra no zip de todos os arquivos de saída.

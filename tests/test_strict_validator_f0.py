@@ -88,7 +88,7 @@ def _write(tmp_path: Path, name: str, text: str) -> str:
         "EL FILE", "FREQUENCY",
     ),
     (
-        CUBE + "*STEP\n*STATIC\n*CLOAD\n2, 1, 10.\n*EL FILE, GLOBAL=YES\nS\n*END STEP\n",
+        CUBE + "*STEP\n*STATIC\n*CLOAD\n2, 1, 10.\n*EL FILE, GLOBAL=FOO\nS\n*END STEP\n",
         "EL FILE", "GLOBAL",
     ),
 ])

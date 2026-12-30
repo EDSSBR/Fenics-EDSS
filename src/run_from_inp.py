@@ -545,6 +545,7 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
                     auto_lu_max_dofs=auto_lu_max_dofs, debug=debug,
                 )
             else:
+                ctx.output_step_index = i
                 result, extra = run_linear_static_step(
                     model, step, output_base, debug, profile=profile,
                     solver=solver, rtol=rtol, ctx=ctx, auto_lu_max_dofs=auto_lu_max_dofs,
@@ -618,9 +619,41 @@ def _write_fc_linear_fields(domain, uh, v, sigma, epsilon, f_ext, a_form, model,
     prin_f = interpolate_cell_vector(domain, principals, "principal_stress")
     vm_f = interpolate_cell_scalar(domain, vm, "von_mises")
 
+    # F4.1: elementos com *ORIENTATION guardam tambem tensao e deformacao no
+    # sistema local (media ponderada dos pontos de integracao do CCX girados
+    # para o sistema local de cada ponto). cauchy_stress/strain seguem globais.
+    local_info = None
+    cell_funcs = [cauchy_f, strain_f, prin_f, vm_f]
+    if ctx is not None:
+        from fc_local_output import (
+            integration_point_fields, local_fields, orientation_by_cell,
+            model_for_output_step, print_system_is_local, weighted_cell_average, write_elprint_dat,
+        )
+        orient = orientation_by_cell(ctx, model)
+        if orient:
+            ip = integration_point_fields(ctx, uh, sigma, epsilon)
+            ip["eid_to_cell"] = dict(ctx.eid_to_cell)
+            s_loc, e_loc = local_fields(ip, orient)
+            s_avg = weighted_cell_average(s_loc, ip["weights"])
+            e_avg = weighted_cell_average(e_loc, ip["weights"])
+            loc_s_f = fem.Function(cauchy_f.function_space)
+            loc_s_f.name = "cauchy_stress_local"
+            loc_e_f = fem.Function(strain_f.function_space)
+            loc_e_f.name = "strain_local"
+            for c in range(ip["ncells"]):
+                loc_s_f.x.array[9 * c:9 * c + 9] = s_avg[c].reshape(9)
+                loc_e_f.x.array[9 * c:9 * c + 9] = e_avg[c].reshape(9)
+            loc_s_f.x.scatter_forward()
+            loc_e_f.x.scatter_forward()
+            cell_funcs = [cauchy_f, loc_s_f, strain_f, loc_e_f, prin_f, vm_f]
+            out_model = model_for_output_step(model, getattr(ctx, "output_step_index", None))
+            local, note = print_system_is_local(out_model)
+            dat_path = write_elprint_dat(output_base + "_elprint.dat", out_model, ip, s_loc, e_loc,
+                                         orient, local, note)
+            local_info = {"dat": dat_path, "local": local, "note": note}
     cell_pvd = write_functions_vtk(
         domain.comm,
-        [cauchy_f, strain_f, prin_f, vm_f],
+        cell_funcs,
         output_base + "_cell",
     )
 

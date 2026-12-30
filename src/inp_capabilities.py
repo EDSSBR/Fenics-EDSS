@@ -82,7 +82,7 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "HEAT TRANSFER": {"STEADY STATE"},
     "END STEP": set(),
     "NODE FILE": {"GLOBAL"},
-    "EL FILE": set(),
+    "EL FILE": {"GLOBAL"},
     "NODE PRINT": {"NSET", "TOTALS", "GLOBAL"},
     "EL PRINT": {"ELSET", "GLOBAL"},
     "OUTPUT": {"FREQUENCY"},
@@ -297,9 +297,9 @@ def validate_capabilities(model) -> None:
             elif key == "OUTPUT" and pname_u == "FREQUENCY" and pval.strip() != "1":
                 errors.append("L{0}: *OUTPUT, FREQUENCY={1} nao implementado (so FREQUENCY=1 em estatica linear).".format(
                     lineno, pval.strip()))
-            elif key == "EL PRINT" and pname_u == "GLOBAL" and pval_u != "YES":
-                errors.append("L{0}: *EL PRINT, GLOBAL={1} nao implementado (so sistema global GLOBAL=YES).".format(
-                    lineno, pval.strip()))
+            elif key in ("EL PRINT", "EL FILE") and pname_u == "GLOBAL" and pval_u not in ("YES", "NO"):
+                errors.append("L{0}: *{1}, GLOBAL={2} invalido (use YES ou NO).".format(
+                    lineno, key, pval.strip()))
             elif key in ("NODE PRINT", "NODE FILE") and pname_u == "GLOBAL" and pval_u != "YES":
                 errors.append("L{0}: *{1}, GLOBAL={2} nao implementado (so sistema global GLOBAL=YES).".format(
                     lineno, key, pval.strip()))
