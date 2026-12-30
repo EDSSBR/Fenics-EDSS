@@ -235,6 +235,44 @@ def _cell_average_vector(domain, etype: str, expr, name: str):
     return out
 
 
+def ccx_element_temperature(domain, etype: str, T):
+    """Temperatura que o CCX 2.23 usa por elemento (resultstherm.f e e_c3d.f).
+
+    C3D8/C3D8I: media aritmetica dos 8 nos do elemento (constante no elemento).
+    C3D20 (integracao completa): lintemp/lintemp_th, aproximacao trilinear da
+        interpolacao quadratica = projecao L2 de T sobre os trilineares do elemento.
+    C3D4, C3D6, C3D10, C3D20R: interpolacao pelas funcoes de forma (sem alteracao).
+        (linscal10 so vale para C3D10T, lakon(4:6)='10T', fora do escopo.)
+    """
+    et = etype.upper()
+    if et in ("C3D8", "C3D8I"):
+        Q = fem.functionspace(domain, ("DG", 0))
+        out = fem.Function(Q)
+        nc = domain.topology.index_map(domain.topology.dim).size_local
+        for c in range(nc):
+            out.x.array[Q.dofmap.cell_dofs(c)[0]] = float(np.mean(T.x.array[T.function_space.dofmap.cell_dofs(c)]))
+        out.x.scatter_forward()
+        return out
+    if et == "C3D20":
+        Q = fem.functionspace(domain, ("DG", 1))
+        g = ufl.TrialFunction(Q)
+        w = ufl.TestFunction(Q)
+        dxq = ufl.dx(domain=domain, metadata={"quadrature_degree": 4})
+        A = assemble_matrix(fem.form(g * w * dxq))
+        A.assemble()
+        b = assemble_vector(fem.form(T * w * dxq))
+        ksp = PETSc.KSP().create(domain.comm)
+        ksp.setOperators(A)
+        ksp.setType("preonly")
+        ksp.getPC().setType("lu")
+        out = fem.Function(Q)
+        ksp.solve(b, out.x.petsc_vec)
+        out.x.scatter_forward()
+        ksp.destroy(); A.destroy(); b.destroy()
+        return out
+    return T
+
+
 def _build_temp_prop_ufl(domain, eid_to_cell, mats_by_eid, T_expr, prop_attr: str, table_attr: str, fallback_by_eid=None):
     """Constroi expressao UFL para propriedade escalar (constante por celula ou T-dependente)."""
     Q = fem.functionspace(domain, ("DG", 0))
@@ -450,8 +488,12 @@ def _solve_thermal_state(
             cp_expr, _ = _build_temp_prop_ufl(domain, eid_to_cell, mats_by_eid, u, "specific_heat", "specific_heat_table")
             rho_expr, _ = _build_temp_prop_ufl(domain, eid_to_cell, mats_by_eid, u, "density", "density_table", fallback_by_eid=rho_by_eid)
             cap = rho_expr * cp_expr / fem.Constant(domain, default_scalar_type(float(transient_dt)))
-            a_expr = a_expr + cap * u * v * dx
-            L_expr = L_expr + cap * T_init_func * v * dx
+            dx_cap = dx
+            if etype.upper() == "C3D4":
+                # CCX integra a capacidade do C3D4 com 1 ponto no centroide (rho*cp*V/16 por entrada)
+                dx_cap = ufl.dx(domain=domain, metadata={"quadrature_degree": 1})
+            a_expr = a_expr + cap * u * v * dx_cap
+            L_expr = L_expr + cap * T_init_func * v * dx_cap
 
         if q_vol_func is not None:
             L_expr = L_expr + q_vol_func * v * dx
@@ -498,14 +540,26 @@ def _solve_thermal_state(
     uh.x.scatter_forward()
 
     du = ufl.TrialFunction(V)
-    k_expr, _ = _build_temp_prop_ufl(domain, eid_to_cell, mats_by_eid, uh, "k", "conductivity_table")
+    # CCX (resultstherm.f -> xstiff -> e_c3d_th.f): k(T) avaliado na temperatura do
+    # elemento segundo o mesmo criterio da deformacao termica (C3D8: media dos nos).
+    k_temp = ccx_element_temperature(domain, etype, uh) if k_is_td else uh
+
+    def _refresh_k_temp():
+        if k_temp is not uh:
+            k_temp.x.array[:] = ccx_element_temperature(domain, etype, uh).x.array[:]
+            k_temp.x.scatter_forward()
+
+    k_expr, _ = _build_temp_prop_ufl(domain, eid_to_cell, mats_by_eid, k_temp, "k", "conductivity_table")
     F_expr = k_expr * ufl.inner(ufl.grad(uh), ufl.grad(v)) * dx
 
     if transient_dt is not None:
         cp_expr, _ = _build_temp_prop_ufl(domain, eid_to_cell, mats_by_eid, uh, "specific_heat", "specific_heat_table")
         rho_expr, _ = _build_temp_prop_ufl(domain, eid_to_cell, mats_by_eid, uh, "density", "density_table", fallback_by_eid=rho_by_eid)
         cap = rho_expr * cp_expr / fem.Constant(domain, default_scalar_type(float(transient_dt)))
-        F_expr = F_expr + cap * (uh - T_init_func) * v * dx
+        dx_cap = dx
+        if etype.upper() == "C3D4":
+            dx_cap = ufl.dx(domain=domain, metadata={"quadrature_degree": 1})
+        F_expr = F_expr + cap * (uh - T_init_func) * v * dx_cap
 
     if q_vol_func is not None:
         F_expr = F_expr - q_vol_func * v * dx
@@ -539,6 +593,7 @@ def _solve_thermal_state(
     last_info = {}
     converged = False
     for it in range(1, max_iter + 1):
+        _refresh_k_temp()
         R = assemble_vector(F_form)
         if cflux_dofs:
             for dof, qval in cflux_dofs.items():
@@ -569,6 +624,7 @@ def _solve_thermal_state(
     if not converged:
         raise RuntimeError("Newton-Raphson termico nao convergiu em {0} iteracoes.".format(max_iter))
     last_info["newton_iters"] = it
+    _refresh_k_temp()
     return uh, last_info, k_expr
 
 
@@ -644,6 +700,11 @@ def run_heat_step(
         rho_by_eid = dens.get("rho_by_element", {})
         T_old = fem.Function(V)
         T_old.x.array[:] = T_init.x.array[:]
+        # CCX aplica as temperaturas prescritas (*BOUNDARY dof 11) antes do primeiro
+        # incremento; a temperatura anterior desses nos e o valor prescrito, nao a inicial.
+        for bc in step.boundary:
+            if bc.dof == 11 and int(bc.node) in nid_to_dof:
+                T_old.x.array[nid_to_dof[int(bc.node)]] = float(bc.value)
         T_old.x.scatter_forward()
         t_cur = 0.0
         dt = min(dt_init, t_period)
@@ -777,6 +838,10 @@ def build_static_thermal_fields(ctx, model, step):
         T_curr.x.array[dof] = tc
     T_init.x.scatter_forward()
     T_curr.x.scatter_forward()
+    # CCX 2.23 (e_c3d.f): temperatura da deformacao termica por elemento
+    # (C3D8: media dos nos; C3D20: lintemp; demais, inclusive C3D10: interpolada).
+    T_init = ccx_element_temperature(domain, etype, T_init)
+    T_curr = ccx_element_temperature(domain, etype, T_curr)
 
     mats = materials_by_element_strict(model, "mechanical")
     Q = fem.functionspace(domain, ("DG", 0))

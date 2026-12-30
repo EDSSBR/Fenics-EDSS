@@ -243,6 +243,10 @@ def step_output_base(output_dir: str, inp_path: str, step_num: int) -> str:
     """Caminho sem extensão de ``{nome}_{step}`` dentro do diretório do job."""
     directory = prepare_output_dir(output_dir)
     base_name = os.path.splitext(os.path.basename(inp_path))[0] or "resultado"
+    # O VTKFile do dolfinx troca a extensao a partir do ultimo ponto do nome; um ponto
+    # no nome do job (ex.: cp_0.5) truncava o .vtu/.pvtu (cp_0.vtu) e fazia NT, HFL e
+    # RFL se sobrescreverem. Pontos do nome viram '_'.
+    base_name = base_name.replace(".", "_")
     return os.path.join(directory, f"{base_name}_{step_num}")
 
 
