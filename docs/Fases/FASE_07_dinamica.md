@@ -102,3 +102,5 @@ O maior erro medido e 2,16e-7. Esses erros sao compativeis com o arredondamento 
 4. Manifesto: os passos *DYNAMIC e *MODAL DYNAMIC declaram honored ["U", "V"], e honored_fields passa a ser ["U", "V"] quando ha historico *_dyn_history (que grava U e V). O SSD, cujo CSV traz U real e imaginario, continua ["U"].
 
 Backlog: saida de aceleracao A, *DYNAMIC EXPLICIT, incremento automatico e NaN (ou valor enorme) na ressonancia exata sem amortecimento.
+
+Verificação após o rebase sobre dev fb4cd44 (F5 final): suíte completa no Docker edss/fenicsx:dev com 312 passed, 0 failed, incluindo os 13 testes da Fase 7. Exemplos 0001-0008 e rodas (ALWHEEL 1.5246356158785555, RODAGEN 0.35310747627628364) idênticos à linha de base, VTU e reações byte a byte. No rebase, o conflito em src/run_from_inp.py foi resolvido mantendo negative_buckling_factors da F5 e os campos de histórico da F7.
