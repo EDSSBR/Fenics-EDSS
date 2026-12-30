@@ -1,10 +1,10 @@
 # Fase 4 — Materiais e sistemas de coordenadas (D10)
 
-**Branch:** fase4 (worktree /home/valdir/mike-tmp/fenics-f4), a partir da fase3 (4ccefa2).
+**Branch:** fase4 (worktree /home/valdir/mike-tmp/fenics-f4), rebaseada sobre dev (0be51ed). Criada originalmente a partir da fase3 (4ccefa2).
 **Data:** 30/12/2026. **Status:** implementada, pendente de validação do Luiz.
 **Referência:** CalculiX 2.23 (ubuntu-calculix:condaforge-2.23).
 
-## 1. Pendência da F2 (commit separado)
+## 1. Pendência da F2 (commit separado f3c7274)
 
 Medido no CCX 2.23 com o deck 0019 adaptado em C3D8:
 
@@ -70,7 +70,8 @@ Observação: o CCX imprime deslocamentos de nós transformados no sistema local
 
 ## 6. Suíte e regressão
 
-- Suíte completa no Docker edss/fenicsx:dev: **250 passed**, 0 falhas (240 da base da fase3, +3 da pendência F2, +7 da Fase 4).
+- Suíte completa no Docker edss/fenicsx:dev, após o rebase sobre 0be51ed: **255 passed**, 0 falhas (245 do dev, +3 da pendência F2, +7 da Fase 4). Antes do rebase: 250 passed.
+- Comparação com o CCX 2.23 repetida após o rebase nos 13 casos da seção 5, rodando novamente os dois solvers: mesmos resultados da tabela.
 - Regressão 0001–0008: manifestos dos passos e VTU/JSON idênticos byte a byte à linha de base /tmp/mike-mdf15-reg.
 - Rodas, com --profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10: ALWHEEL-STATIC-02 |U|máx 1,5246356158785555 e DEMO-RODAGEN-STATIC-02 |U|máx 0,35310747627628364, idênticas byte a byte à linha de base.
 
@@ -83,9 +84,22 @@ Observação: o CCX imprime deslocamentos de nós transformados no sistema local
 
 ## 8. Limitações e pendências
 
-- Validação do Luiz; depois, rebase/merge conforme o retorno da Fase 3.
+- Validação do Luiz; depois, merge conforme o retorno. O rebase sobre o dev já foi feito.
 - *DISTRIBUTION de orientação não implementado.
 - Campo de temperatura com propriedades dependentes de temperatura: Fase 6.
 - *TRANSFORM com NLGEOM não validado.
 - MPC, molas e equações em nós com *TRANSFORM não foram testados.
 - Reações em nós com *BOUNDARY local são calculadas no sistema global.
+
+## 9. Rebase sobre dev (0be51ed)
+
+Comando: git rebase --onto 0be51ed 4ccefa2 fase4, no worktree /home/valdir/mike-tmp/fenics-f4.
+
+| Commit | Antes | Depois |
+|---|---|---|
+| Pendência da F2: recusas de *RIGID BODY | 129a114 | f3c7274 |
+| Fase 4: materiais e sistemas de coordenadas | e7d31c1 | d7d6ecf |
+
+Único conflito: docs/PLANO_AGILE_CARTAS_CCX.md, nas linhas das Fases 3 e 4. Mantida a linha da Fase 3 do dev (integrada, com as ressalvas do Luiz corrigidas) e a linha da Fase 4 da branch. A matriz foi combinada automaticamente; os catálogos e os exemplos 0009/0010 são os do dev (68a104f e 9728dfc). Preservados o C3D6 com os 2 pontos de integração do CCX e a recusa do C3D15, sem o protótipo.
+
+A suíte, os 13 casos contra o CCX e a regressão foram executados em d7d6ecf. O commit seguinte altera somente este memorial. Branch pronta para validação, sem merge no dev.
