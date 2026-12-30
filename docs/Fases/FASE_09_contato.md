@@ -95,3 +95,8 @@
 4. **Sinal de `*CLEARANCE`:** `VALUE` positivo = folga inicial (separa as superfícies; o contato só ativa depois de fechá-la); `VALUE` negativo = interferência/penetração inicial (contato ativo desde o início). Backlog: saídas `CSTRESS`/`CDISP` (tensões e deslocamentos de contato por nó escravo) ainda não são gravadas nos formatos do CCX; hoje há `<base>_contact.json/.csv` com gap, overclosure, CPRESS e Fn.
 5. **Diferença conhecida — `SMALL SLIDING`:** com `SMALL SLIDING`, o CCX congela o conjunto de nós ativos dentro do incremento (no incremento 2: CCX `0` contra Fenics-EDSS `6940,37`); sem `SMALL SLIDING`, o CCX também dá `6940,372`. O Fenics-EDSS reavalia o conjunto ativo a cada iteração. Registrado sem correção.
 6. **Diferença conhecida — indentador curvo (0,26% em U):** é o CCX que quebra a simetria de espelho do modelo, e `*CONTROLS` não muda isso; o Fenics-EDSS mantém a simetria. Registrado sem correção.
+
+### Rebase sobre `dev` `b9e89b0` (F6 + F8)
+- Conflitos resolvidos preservando F6 (validação térmica), F7 e F8 (recusas cruzadas, `run_plastic_step`): `src/inp_capabilities.py`, `src/run_from_inp.py` (ordem NLGEOM, plástico, contato, linear), `docs/PLANO_AGILE_CARTAS_CCX.md` e `tests/test_inp_generico.py` (`*CREEP` e `*GAP` recusados; `*TIE` e `*PLASTIC` implementados).
+- Ajuste de integração: a recusa de `*STATIC, DIRECT` da F9 fora de contato passou a aceitar `DIRECT` também em passos NLGEOM ou com `*PLASTIC` (F8).
+- Suíte completa: **367 passed, 0 failed**. Regressão 0001–0008: 8/8 exit 0, `u_max` idêntico à referência. Rodas (`--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10`): ALWHEEL-STATIC-02 `u_max = 1.5246356158785555`; DEMO-RODAGEN-STATIC-02 `u_max = 0.35310747627628364`; ambas iguais à referência.
