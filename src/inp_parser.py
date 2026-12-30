@@ -234,6 +234,17 @@ class Step:
     buckle_n_modes: Optional[int] = None
     buckle_accuracy: Optional[float] = None
     buckle_line: int = 0
+    # Fase 7: dinamica
+    dyn_dt: Optional[float] = None
+    dyn_period: Optional[float] = None
+    dyn_alpha: float = -0.05
+    dyn_direct: bool = False
+    dyn_explicit: bool = False
+    dyn_params: List[str] = field(default_factory=list)
+    dyn_line: int = 0
+    dyn_data: List[float] = field(default_factory=list)
+    modal_damping: Optional[Dict] = None
+    step_loads_only: List[ConcentratedLoad] = field(default_factory=list)
 
 
 @dataclass
@@ -267,6 +278,9 @@ class INPModel:
     orientations: Dict[str, Dict] = field(default_factory=dict)
     section_orientations: Dict[str, str] = field(default_factory=dict)
     transforms: List[Dict] = field(default_factory=list)
+    # Fase 7: *INITIAL CONDITIONS (tipo, alvo, dof, valor, linha) e *DAMPING Rayleigh (alpha, beta, linha)
+    initial_conditions: List[Tuple[str, str, int, float, int]] = field(default_factory=list)
+    rayleigh: Optional[Tuple[float, float, int]] = None
 
 
 
@@ -1247,6 +1261,114 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
             i += 1
             continue
 
+
+        if key in ("DYNAMIC", "MODAL DYNAMIC", "STEADY STATE DYNAMICS"):
+            if current_step is None:
+                raise FCProfileError(
+                    "L{0}: *{1} fora de *STEP (o CalculiX exige procedimentos dentro de *STEP).".format(lineno, key)
+                )
+            current_step.analysis_type = {"DYNAMIC": "dynamic", "MODAL DYNAMIC": "modal dynamic",
+                                          "STEADY STATE DYNAMICS": "steady state dynamics"}[key]
+            current_step.dyn_line = lineno
+            current_step.dyn_params = keyword_params(line)
+            if key == "DYNAMIC":
+                current_step.dyn_alpha = -0.05
+                for prm in current_step.dyn_params:
+                    pn, _e, pv = prm.partition("=")
+                    pn = pn.strip().upper()
+                    if pn == "ALPHA":
+                        try:
+                            a = float(pv)
+                        except ValueError:
+                            raise FCProfileError("L{0}: *DYNAMIC, ALPHA={1} invalido.".format(lineno, pv))
+                        current_step.dyn_alpha = min(0.0, max(-1.0 / 3.0, a))
+                    elif pn == "DIRECT" and pv.strip().upper() != "NO":
+                        current_step.dyn_direct = True
+                    elif pn == "EXPLICIT":
+                        current_step.dyn_explicit = True
+            i += 1
+            while i < len(lines):
+                s_ = lines[i].strip()
+                if not s_ or s_.startswith("**"):
+                    i += 1
+                    continue
+                if _is_keyword_line(s_):
+                    break
+                vals = []
+                for p_ in s_.split(","):
+                    p_ = p_.strip()
+                    if not p_:
+                        vals.append(None)
+                        continue
+                    try:
+                        vals.append(float(p_.replace("D", "E").replace("d", "e")))
+                    except ValueError:
+                        raise FCProfileError("L{0}: valor invalido em *{1}: {2!r}.".format(i + 1, key, p_))
+                current_step.dyn_data = vals
+                if key != "STEADY STATE DYNAMICS":
+                    current_step.dyn_dt = vals[0] if len(vals) >= 1 else None
+                    current_step.dyn_period = vals[1] if len(vals) >= 2 else None
+                i += 1
+                break
+            continue
+
+        if key == "MODAL DAMPING":
+            if current_step is None:
+                raise FCProfileError("L{0}: *MODAL DAMPING fora de *STEP.".format(lineno))
+            params_u = [p.strip().upper() for p in keyword_params(line)]
+            md = {"rayleigh": any(p == "RAYLEIGH" for p in params_u), "rows": [], "line": lineno,
+                  "params": params_u}
+            i += 1
+            while i < len(lines):
+                s_ = lines[i].strip()
+                if not s_ or s_.startswith("**"):
+                    i += 1
+                    continue
+                if _is_keyword_line(s_):
+                    break
+                vals = []
+                for p_ in s_.split(","):
+                    p_ = p_.strip()
+                    try:
+                        vals.append(float(p_.replace("D", "E").replace("d", "e")) if p_ else None)
+                    except ValueError:
+                        raise FCProfileError("L{0}: valor invalido em *MODAL DAMPING: {1!r}.".format(i + 1, p_))
+                md["rows"].append(vals)
+                i += 1
+                if md["rayleigh"]:
+                    break
+            current_step.modal_damping = md
+            continue
+
+        if key == "DAMPING":
+            prms = {}
+            for prm in keyword_params(line):
+                pn, _e, pv = prm.partition("=")
+                prms[pn.strip().upper()] = pv.strip()
+            if "ALPHA" in prms or "BETA" in prms:
+                try:
+                    model.rayleigh = (float(prms.get("ALPHA") or 0.0), float(prms.get("BETA") or 0.0), lineno)
+                except ValueError:
+                    raise FCProfileError("L{0}: *DAMPING com ALPHA/BETA invalido.".format(lineno))
+            i += 1
+            continue
+
+        if key == "INITIAL CONDITIONS":
+            ic_type = (_param_val(line, "TYPE") or "").strip().upper()
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                s_ = lines[i].strip()
+                if s_ and not s_.startswith("**"):
+                    parts = [p.strip() for p in s_.split(",")]
+                    try:
+                        dof = int(parts[1]) if len(parts) > 1 and parts[1] else 0
+                        val = float(parts[2].replace("D", "E")) if len(parts) > 2 and parts[2] else 0.0
+                    except ValueError:
+                        raise FCProfileError("L{0}: *INITIAL CONDITIONS com dados invalidos: {1}".format(i + 1, s_))
+                    model.initial_conditions.append((ic_type, parts[0], dof, val, i + 1))
+                i += 1
+            continue
+
         if key == "FREQUENCY":
             if current_step is None:
                 raise FCProfileError(
@@ -1753,10 +1875,18 @@ def effective_steps(model: INPModel) -> List[Step]:
                     this_dl[key] = (eff_prev + val * fac, None)
         dl_state.update(this_dl)
 
-        eff_loads = [
+        dyn_keep = step.analysis_type in ("dynamic", "modal dynamic", "steady state dynamics")
+        if dyn_keep:
+            # Fase 7: em dinamica a amplitude varia no tempo/frequencia; guarda nome e valor base.
+            eff_loads = [
+                ConcentratedLoad(n, d, v, amplitude=a)
+                for (n, d), (v, a) in cl_state.items()
+            ]
+        else:
+          eff_loads = [
             ConcentratedLoad(n, d, v * _amp_eval(a, period, total_time)[0] if a else v)
             for (n, d), (v, a) in cl_state.items()
-        ]
+          ]
         eff_dloads = [
             SurfaceLoad(str(e), f, v * _amp_eval(a, period, total_time)[0] if a else v)
             for (e, f), (v, a) in sorted(dl_state.items())
@@ -1791,6 +1921,16 @@ def effective_steps(model: INPModel) -> List[Step]:
             buckle_n_modes=step.buckle_n_modes,
             buckle_accuracy=step.buckle_accuracy,
             buckle_line=step.buckle_line,
+            dyn_dt=step.dyn_dt,
+            dyn_period=step.dyn_period,
+            dyn_alpha=step.dyn_alpha,
+            dyn_direct=step.dyn_direct,
+            dyn_explicit=step.dyn_explicit,
+            dyn_params=list(step.dyn_params),
+            dyn_line=step.dyn_line,
+            dyn_data=list(step.dyn_data),
+            modal_damping=step.modal_damping,
+            step_loads_only=list(step.loads),
         )
         if getattr(step, "equation_remove_all", False):
             eq_state = []

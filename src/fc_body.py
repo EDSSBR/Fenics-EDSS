@@ -42,7 +42,7 @@ def resolve_densities(model, steps, default_density: float = WATER_DENSITY_MM_N_
     """Densidade por elemento. Devolve relatorio para o manifesto e avisos."""
     mats = _materials_by_element(model)
     loaded = set()
-    needs_all_density = any(getattr(st, "analysis_type", "") == "frequency" for st in steps)
+    needs_all_density = any(getattr(st, "analysis_type", "") in ("frequency", "dynamic", "modal dynamic", "steady state dynamics") for st in steps)
     if needs_all_density:
         loaded.update(int(e) for e in mats.keys())
     for st in steps:

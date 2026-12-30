@@ -38,6 +38,8 @@ IMPLEMENTED_KEYWORDS = {
     "SOLID SECTION", "BOUNDARY", "CLOAD", "DLOAD", "DSLOAD", "AMPLITUDE",
     "EQUATION", "SPRING", "RIGID BODY", "MPC", "ORIENTATION", "TRANSFORM",
     "STEP", "STATIC", "FREQUENCY", "BUCKLE", "HEAT TRANSFER", "END STEP",
+    "DYNAMIC", "MODAL DYNAMIC", "STEADY STATE DYNAMICS", "DAMPING", "MODAL DAMPING",
+    "INITIAL CONDITIONS",
     "NODE FILE", "EL FILE", "NODE PRINT", "EL PRINT", "OUTPUT",
 }
 
@@ -81,10 +83,16 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "STATIC": {"NLGEOM"},
     "FREQUENCY": {"STORAGE", "SOLVER"},
     "BUCKLE": {"SOLVER"},
+    "DYNAMIC": {"DIRECT", "ALPHA", "EXPLICIT", "SOLVER"},
+    "MODAL DYNAMIC": {"DIRECT", "SOLVER"},
+    "STEADY STATE DYNAMICS": {"HARMONIC", "SOLVER"},
+    "DAMPING": {"ALPHA", "BETA"},
+    "MODAL DAMPING": {"RAYLEIGH", "MODAL"},
+    "INITIAL CONDITIONS": {"TYPE"},
     "HEAT TRANSFER": {"STEADY STATE"},
     "END STEP": set(),
     "NODE FILE": {"GLOBAL"},
-    "EL FILE": {"GLOBAL"},
+    "EL FILE": {"GLOBAL", "NSET"},
     "NODE PRINT": {"NSET", "TOTALS", "GLOBAL", "FREQUENCY"},
     "EL PRINT": {"ELSET", "GLOBAL", "FREQUENCY"},
     "OUTPUT": {"FREQUENCY"},
@@ -98,6 +106,7 @@ IMPLEMENTED_OUTPUT_FIELDS = {
     "frequency": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES"},
     "buckle": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES"},
     "heat": {"NT"},
+    "dynamic": {"U", "V", "S", "E", "RF", "PRINCIPAL", "VON_MISES", "ENER"},
 }
 
 # Cartoes conhecidos do CalculiX que ainda nao estao implementados (inclui CFD e
@@ -106,8 +115,8 @@ NOT_IMPLEMENTED_KEYWORDS = {
     "HYPERFOAM", "PLASTIC", "CREEP", "VISCO", "USER MATERIAL", "DEFORMATION PLASTICITY",
     "CYCLIC HARDENING", "RATE DEPENDENT", "MOHR COULOMB", "MOHR COULOMB HARDENING",
     "DAMAGE INITIATION", "DEPVAR", "CHANGE PLASTIC", "CORRELATION LENGTH",
-    "INITIAL STRAIN INCREASE", "SPECIFIC GAS CONSTANT", "DAMPING", "MODAL DAMPING",
-    "NLGEOM", "DYNAMIC", "MODAL DYNAMIC", "STEADY STATE DYNAMICS",
+    "INITIAL STRAIN INCREASE", "SPECIFIC GAS CONSTANT",
+    "NLGEOM",
     "COMPLEX FREQUENCY", "COUPLED TEMPERATURE-DISPLACEMENT", "UNCOUPLED TEMPERATURE-DISPLACEMENT",
     "THERMAL-ELECTRICAL", "ELECTROMAGNETICS", "ELECTRICAL CONDUCTIVITY", "MAGNETIC PERMEABILITY",
     "CFD", "FLUID CONSTANTS", "FLUID SECTION", "MASS FLOW", "NETWORK MPC", "VALUES AT INFINITY",
@@ -121,7 +130,7 @@ NOT_IMPLEMENTED_KEYWORDS = {
     "NODE OUTPUT", "ELEMENT OUTPUT",
     "COUPLING", "DISTRIBUTING", "DISTRIBUTING COUPLING",
     "KINEMATIC", "CYCLIC SYMMETRY MODEL", "SELECT CYCLIC SYMMETRY MODES",
-    "TEMPERATURE", "INITIAL CONDITIONS", "CFLUX", "DFLUX", "FILM", "RADIATE",
+    "TEMPERATURE", "CFLUX", "DFLUX", "FILM", "RADIATE",
     "VIEWFACTOR", "SPECIFIC HEAT", "BASE MOTION",
     "NORMAL", "NODAL THICKNESS",
     "REFINE MESH", "USE REFINED MESH", "INITIAL MESH",
@@ -482,6 +491,8 @@ def validate_capabilities(model) -> None:
     # Validacao dos campos de saida ANTES do solve (D1).
     if kinds and not ("heat" in kinds and (kinds - {"heat"})):
         akind = "heat" if kinds == {"heat"} else "static"
+        if kinds & {"dynamic", "modal dynamic", "steady state dynamics"} and not (kinds - {"dynamic", "modal dynamic", "steady state dynamics", "frequency"}):
+            akind = "dynamic"
         allowed_fields = IMPLEMENTED_OUTPUT_FIELDS.get(akind, set())
         kind_label = "termica" if akind == "heat" else "mecanica"
         kind_card = {
@@ -751,6 +762,62 @@ def validate_capabilities(model) -> None:
                     if dep in rb_dep and ("e", eq.line, dep) not in reported:
                         reported.add(("e", eq.line, dep))
                         errors.append(rigid_body_conflict_message(rb_dep[dep], dep[0], dep[1], "equation", eq_line=eq.line))
+
+
+    # Validacao da Fase 7: dinamica (D1)
+    DYN = ("dynamic", "modal dynamic", "steady state dynamics")
+    freq_storage_seen = False
+    for n, (step, is_nl) in enumerate(zip(model.steps, nl), start=1):
+        at = step.analysis_type
+        if at == "frequency" and getattr(step, "frequency_storage", False):
+            freq_storage_seen = True
+        if at not in DYN:
+            continue
+        ln = step.dyn_line or step.line
+        card = {"dynamic": "DYNAMIC", "modal dynamic": "MODAL DYNAMIC", "steady state dynamics": "STEADY STATE DYNAMICS"}[at]
+        if is_nl or step.nlgeom:
+            errors.append("L{0}: passo {1}: *{2} com NLGEOM nao implementado (so dinamica linear).".format(ln, n, card))
+        if getattr(model, "hyperelastic", False):
+            errors.append("L{0}: passo {1}: *{2} com *HYPERELASTIC nao implementado.".format(ln, n, card))
+        pu = [p.strip().upper() for p in step.dyn_params]
+        if at == "dynamic":
+            if step.dyn_explicit:
+                errors.append("L{0}: passo {1}: *DYNAMIC, EXPLICIT nao implementado (so implicito).".format(ln, n))
+            if not step.dyn_direct:
+                errors.append("L{0}: passo {1}: *DYNAMIC sem DIRECT (incremento automatico) nao implementado; use DIRECT.".format(ln, n))
+            if any(p.startswith("RELATIVE") for p in pu):
+                errors.append("L{0}: passo {1}: *DYNAMIC, RELATIVE TO ABSOLUTE nao implementado.".format(ln, n))
+            if step.dyn_dt is None or step.dyn_period is None or step.dyn_dt <= 0 or step.dyn_period <= 0:
+                errors.append("L{0}: passo {1}: *DYNAMIC exige incremento e periodo positivos.".format(ln, n))
+            elif step.dyn_dt > step.dyn_period:
+                errors.append("L{0}: passo {1}: *DYNAMIC incremento ({2}) maior que o periodo ({3}).".format(ln, n, step.dyn_dt, step.dyn_period))
+        elif at == "modal dynamic":
+            if any(p.startswith("DIRECT=NO") or p.startswith("DELTMX") or p.startswith("STEADY") for p in pu):
+                errors.append("L{0}: passo {1}: *MODAL DYNAMIC com incremento automatico/STEADY STATE nao implementado.".format(ln, n))
+            if not freq_storage_seen:
+                errors.append("L{0}: passo {1}: *MODAL DYNAMIC exige *FREQUENCY, STORAGE=YES anterior no mesmo deck.".format(ln, n))
+            if step.dyn_dt is None or step.dyn_period is None or step.dyn_dt <= 0 or step.dyn_period <= 0:
+                errors.append("L{0}: passo {1}: *MODAL DYNAMIC exige incremento e periodo positivos.".format(ln, n))
+        else:
+            if any(p.startswith("HARMONIC") and not p.endswith("YES") for p in pu):
+                errors.append("L{0}: passo {1}: *STEADY STATE DYNAMICS, HARMONIC=NO nao implementado.".format(ln, n))
+            if not freq_storage_seen:
+                errors.append("L{0}: passo {1}: *STEADY STATE DYNAMICS exige *FREQUENCY, STORAGE=YES anterior no mesmo deck.".format(ln, n))
+            dd = step.dyn_data
+            if len(dd) < 2 or dd[0] is None or dd[1] is None or dd[0] < 0 or dd[1] <= dd[0]:
+                errors.append("L{0}: passo {1}: *STEADY STATE DYNAMICS exige faixa de frequencia valida.".format(ln, n))
+        md = step.modal_damping
+        if md is not None and at == "dynamic":
+            errors.append("L{0}: *MODAL DAMPING so vale em *MODAL DYNAMIC ou *STEADY STATE DYNAMICS.".format(md["line"]))
+    if getattr(model, "initial_conditions", None):
+        dyn_any = any(s_.analysis_type in DYN for s_ in model.steps)
+        for (ict, tgt, dof, val, ln) in model.initial_conditions:
+            if ict not in ("DISPLACEMENT", "VELOCITY"):
+                errors.append("L{0}: *INITIAL CONDITIONS, TYPE={1} nao implementado (so DISPLACEMENT e VELOCITY).".format(ln, ict or "?"))
+            elif not dyn_any:
+                errors.append("L{0}: *INITIAL CONDITIONS, TYPE={1} so implementado em dinamica.".format(ln, ict))
+            elif dof not in (1, 2, 3):
+                errors.append("L{0}: *INITIAL CONDITIONS com DOF {1} invalido.".format(ln, dof))
 
     if errors:
         raise InpNotImplementedError("O FenicsEDSS recusou o .inp:\n- " + "\n- ".join(errors))

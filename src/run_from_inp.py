@@ -522,6 +522,7 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
     steps = effective_steps(model)
     nl_flags = nlgeom_by_step(model)
     nl_state = {}
+    dyn_state = {}
     results = []
     ctx = None
     for i, step in enumerate(steps):
@@ -535,11 +536,24 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
                 model, step, output_base, debug=debug, solver=solver, rtol=rtol,
                 auto_lu_max_dofs=auto_lu_max_dofs,
             )
+        elif step.analysis_type in ("dynamic", "modal dynamic", "steady state dynamics"):
+            if ctx is None:
+                ctx = StaticContext(model, debug=debug, stages=[] if mem_profile_enabled() else None)
+            import fc_dynamics
+            if step.analysis_type == "dynamic":
+                result, extra = fc_dynamics.run_dynamic_step(model, step, output_base, ctx, dyn_state, debug=debug)
+            elif step.analysis_type == "modal dynamic":
+                result, extra = fc_dynamics.run_modal_dynamic_step(model, step, output_base, ctx, dyn_state, debug=debug)
+            else:
+                result, extra = fc_dynamics.run_steady_state_step(model, step, output_base, ctx, dyn_state, debug=debug)
         elif step.analysis_type == "frequency":
             if ctx is None:
                 ctx = StaticContext(model, debug=debug, stages=[] if mem_profile_enabled() else None)
             from fc_eigen import run_frequency_step
             result, extra = run_frequency_step(model, step, output_base, ctx, debug=debug)
+            dyn_state["modes"] = result
+            dyn_state["freq_step"] = step
+            dyn_state["modes_extra"] = extra
         elif step.analysis_type == "buckle":
             if ctx is None:
                 ctx = StaticContext(model, debug=debug, stages=[] if mem_profile_enabled() else None)
@@ -969,6 +983,7 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
             "constraints": extra.get("constraints_summary"),
         }
         for k_opt in (
+            "history", "n_increments", "alpha", "rayleigh", "frequencies_hz_ssd",
             "modes", "frequencies_hz", "buckling_factors", "negative_buckling_factors", "preload_u_max",
             "total_mass", "center_of_mass", "participation_factors",
             "effective_modal_mass", "effective_modal_mass_totals",
@@ -982,7 +997,8 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
     analysis = {s.get("analysis") for s in steps_info}
     if analysis == {"heat"}:
         requested = ["NT"] + [f for r in (rec.requests if rec else []) for f in r.fields if f not in ("NT",)]
-    elif analysis <= {"frequency", "buckle"}:
+    elif analysis <= {"frequency", "buckle", "dynamic", "modal dynamic", "steady state dynamics"}:
+        # Fase 7: historico de U e V no CSV; VTU com o deslocamento final.
         requested = ["U"]
     elif analysis & {"frequency", "buckle"}:
         static_h = [f for s in steps_info if s.get("analysis") == "static" for f in (s.get("honored") or [])]
