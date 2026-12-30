@@ -1,0 +1,65 @@
+{
+  "0042_dyncube": {
+    "referencia": "dyncube.frd.ref",
+    "origem": "CCX 2.23",
+    "no": 1,
+    "passos": 1,
+    "harmonica": false
+  },
+  "0045_rayleigh": {
+    "referencia": "dashpot6.dat.ref",
+    "origem": "CCX 2.23",
+    "no": 2,
+    "passos": 1,
+    "harmonica": false
+  },
+  "0043_modal": {
+    "referencia": "md_nodash.dat",
+    "origem": "CCX 2.23 .dat",
+    "no": 2,
+    "passos": 2,
+    "harmonica": false
+  },
+  "0043_rayleigh": {
+    "referencia": "md_ray.dat",
+    "origem": "CCX 2.23 .dat",
+    "no": 2,
+    "passos": 2,
+    "harmonica": false
+  },
+  "0043_zeta": {
+    "referencia": "md_dir.dat",
+    "origem": "CCX 2.23 .dat",
+    "no": 2,
+    "passos": 2,
+    "harmonica": false
+  },
+  "0043_amplitude": {
+    "referencia": "md_amp.dat",
+    "origem": "CCX 2.23 .dat",
+    "no": 2,
+    "passos": 2,
+    "harmonica": false
+  },
+  "harmonica": {
+    "referencia": "ssd.dat",
+    "origem": "CCX 2.23 .dat",
+    "no": 2,
+    "passos": 2,
+    "harmonica": true
+  },
+  "harmonica_zeta": {
+    "referencia": "ssd_d.dat",
+    "origem": "CCX 2.23 .dat",
+    "no": 2,
+    "passos": 2,
+    "harmonica": true
+  },
+  "0042_transform": {
+    "referencia": "load.frd",
+    "origem": "CCX 2.23 .frd",
+    "no": 1,
+    "passos": 1,
+    "harmonica": false
+  }
+}

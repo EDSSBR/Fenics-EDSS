@@ -1,6 +1,6 @@
 # Fase 7 - Dinamica (Memorial)
 
-Branch fase7, criada a partir de fase5 (4cd0b81). Reutiliza a montagem de K e M, a reducao por vinculos da Fase 2 e o solver SLEPc da Fase 5.
+Branch fase7, criada a partir de fase5 (4cd0b81) e depois rebaseada sobre fase5 (b894a1a). Reutiliza a montagem de K e M, a reducao por vinculos da Fase 2 e o solver SLEPc da Fase 5.
 
 ## 1. Resumo
 
@@ -29,7 +29,7 @@ Saida: historico em <base>_dyn_history.csv (tempo, U e V de todos os nos) ou <ba
 
 ## 3. Comparacao com o CCX 2.23
 
-Erro = maior diferenca no historico de U, dividida pelo maximo |U| do CCX no historico.
+Criterio de erro: o maximo, no historico, da diferenca em U dividido pelo maximo de |U| do CCX. Detalhes na secao 6.
 
 | Caso | Procedimento | Pontos | Erro max. |
 |---|---|---:|---:|
@@ -56,4 +56,40 @@ Todos na precisao de impressao do .dat/.frd do CCX, bem abaixo de 1% (D9).
 2. IC nao nula junto com *EQUATION/*SPRING/*RIGID BODY recusada.
 3. 0043 original usa *DASHPOT (recusado); 0044 e casca S8 (nao suportada).
 4. Tensoes nao sao gravadas no VTU da dinamica; o historico traz U e V.
-5. Rebase sobre dev quando a Fase 5 for aprovada e integrada.
+5. Rebase feito sobre fase5 b894a1a (que inclui dev 9aa0a1f); merge e push aguardam a validacao do Luiz.
+
+## 6. Rebase e testes de regressao
+
+A branch fase7 foi rebaseada sobre fase5 (b894a1a), que inclui a F4.1 do dev (9aa0a1f). Foram preservados as saidas locais e GLOBAL, as correcoes da Fase 5 e a dinamica.
+
+Ajustes de integracao encontrados depois do rebase:
+- *CLOAD em passo dinamico agora converte as componentes locais para globais quando o no tem *TRANSFORM, como na estatica. No 0042, uma carga local que aponta para +Y global resulta em U2 = 0,5 / 2,0 / 4,5, igual ao CCX 2.23. As condicoes iniciais continuam globais, tambem como no CCX 2.23.
+- *INITIAL CONDITIONS de tipo nao suportado (por exemplo TEMPERATURE) volta a ser recusado pelo validador com a mensagem correspondente, preservando a recusa da Fase 4.
+
+### Criterio de erro
+
+O erro de cada caso e o maximo, no historico, da diferenca em U dividido pelo maximo de |U| do CCX:
+
+    erro = max_k |U_Fenics(k) - U_CCX(k)| / max_k |U_CCX(k)|
+
+k percorre todos os instantes (ou frequencias, no harmonico) impressos pelo CCX e as componentes armazenadas. No 0042 e na sua variante com *TRANSFORM, comparam-se U1, U2 e U3 do no 1; nos demais, U1 do no 2. No harmonico, as partes real e imaginaria entram como componentes separadas. Usa-se essa normalizacao para nao dividir por valores de U que passam perto de zero.
+
+No harmonico sem amortecimento, somente a frequencia exatamente igual a ressonancia fica fora da comparacao, porque o CCX imprime NaN nesse ponto singular. O Fenics-EDSS ainda grava ali um valor finito muito grande (cerca de -2,1e15 no caso testado); esse ponto continua como limitacao conhecida. No harmonico com amortecimento, a ressonancia tambem e comparada.
+
+### Testes e tolerancia
+
+tests/test_phase7_dynamics.py executa 9 casos: os 8 da tabela da secao 3 e o 0042 com *TRANSFORM. Os decks e os valores de referencia do CCX 2.23 estao em tests/fixtures/f7/. As referencias do 0042 e do 0045 foram conferidas executando novamente os decks no CCX 2.23.
+
+Tolerancia interna de regressao: **1e-6** no erro normalizado acima. Depois do rebase, os erros medidos foram:
+- 0042: 6,67e-11; 0042 com *TRANSFORM: 6,67e-11;
+- 0045: 7,27e-8;
+- 0043 sem dashpot: sem amortecimento 6,07e-8; Rayleigh 6,33e-8; zeta por modo 6,74e-8; AMPLITUDE 1,12e-7;
+- harmonico: sem amortecimento 6,10e-8; zeta 0,02: 2,16e-7.
+
+O maior erro medido e 2,16e-7. Esses erros sao compativeis com o arredondamento da saida impressa pelo CCX. O limite de 1e-6, sugerido pelo Luiz, fica cerca de 4,6 vezes acima desse maior erro e 10.000 vezes abaixo do criterio de 1% da D9 para deslocamentos. Ele se aplica somente a estes testes internos de regressao contra a impressao do CCX (D9) e nao altera os criterios gerais da D9.
+
+### Verificacao apos o rebase
+
+- Suite completa no Docker edss/fenicsx:dev: **304 passed**, 0 failed, incluindo os 9 testes da Fase 7.
+- Exemplos 0001-0008: 8/8 status=ok; VTU, reacoes e valores do manifesto identicos aos da linha de base.
+- Rodas (--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10): ALWHEEL 1.5246356158785555 e RODAGEN 0.35310747627628364, identicas as referencias.

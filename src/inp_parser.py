@@ -1355,11 +1355,18 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
 
         if key == "INITIAL CONDITIONS":
             ic_type = (_param_val(line, "TYPE") or "").strip().upper()
+            ic_start = len(model.initial_conditions)
             i += 1
             while i < len(lines) and not _is_keyword_line(lines[i]):
                 s_ = lines[i].strip()
                 if s_ and not s_.startswith("**"):
                     parts = [p.strip() for p in s_.split(",")]
+                    if ic_type not in ("DISPLACEMENT", "VELOCITY"):
+                        # Tipos nao suportados (ex.: TEMPERATURE: no, temperatura) sao
+                        # registrados para a recusa explicita do validador (D1).
+                        model.initial_conditions.append((ic_type, parts[0], 0, 0.0, i + 1))
+                        i += 1
+                        continue
                     try:
                         dof = int(parts[1]) if len(parts) > 1 and parts[1] else 0
                         val = float(parts[2].replace("D", "E")) if len(parts) > 2 and parts[2] else 0.0
@@ -1367,6 +1374,8 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                         raise FCProfileError("L{0}: *INITIAL CONDITIONS com dados invalidos: {1}".format(i + 1, s_))
                     model.initial_conditions.append((ic_type, parts[0], dof, val, i + 1))
                 i += 1
+            if ic_type not in ("DISPLACEMENT", "VELOCITY") and len(model.initial_conditions) == ic_start:
+                model.initial_conditions.append((ic_type, "", 0, 0.0, lineno))
             continue
 
         if key == "FREQUENCY":

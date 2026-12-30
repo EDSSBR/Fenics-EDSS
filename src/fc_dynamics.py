@@ -147,6 +147,10 @@ def _load_at(ctx, model, step, sysd, t_step, t_total, loads):
         base = _base_load(ctx, model, st2)
         ctx._f7_base[id(step)] = base
     f[:n_solid] += base
+    tnodes = {}
+    if getattr(model, "transforms", None):
+        from fc_constraints import transform_node_map
+        tnodes = transform_node_map(model)
     for cl in loads:
         fac = _amp_factor(model, cl.amplitude, t_step, t_total)
         if cl.amplitude:
@@ -157,7 +161,15 @@ def _load_at(ctx, model, step, sysd, t_step, t_total, loads):
             d = dof_of(cl.node, cl.dof)
         except FCProfileError:
             raise FCProfileError("*CLOAD no no {0} nao mapeado em passo dinamico.".format(cl.node))
-        f[d] += cl.value * fac
+        if int(cl.node) in tnodes and 1 <= int(cl.dof) <= 3:
+            # Fase 4: *CLOAD no sistema local do *TRANSFORM, como na estatica.
+            if cl.node not in model.nodes:
+                raise FCProfileError("L{0}: *CLOAD com *TRANSFORM no no {1}: no sem coordenadas.".format(step.line, cl.node))
+            from fc_assembly import global_cloads
+            for g in global_cloads(model, [cl]):
+                f[dof_of(g.node, g.dof)] += g.value * fac
+        else:
+            f[d] += cl.value * fac
     return _reduce_vec(sysd, f)
 
 
