@@ -100,6 +100,13 @@ class Material:
     expansion_line: int = 0
     expansion_temp_dependent: bool = False
     expansion_table: List[Tuple[Optional[float], List[float]]] = field(default_factory=list)
+    # Fase 8: *PLASTIC (plasticidade J2 isotropica em pequenas deformacoes)
+    has_plastic: bool = False
+    plastic_hardening: str = "ISOTROPIC"
+    plastic_table: List[Tuple[float, float]] = field(default_factory=list)
+    plastic_line: int = 0
+    plastic_temp_dependent: bool = False
+    plastic_invalid_reason: Optional[str] = None
 
 
 @dataclass
@@ -782,6 +789,39 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
             mat.has_elastic = True
             if len(table) > 1 or table[0][0] is not None:
                 mat.elastic_temp_dependent = True
+            continue
+
+        if key == "PLASTIC" and current_material:
+            mat = model.materials[current_material]
+            mat.has_plastic = True
+            mat.plastic_line = lineno
+            hard = (_param_val(line, "HARDENING") or "ISOTROPIC").strip().upper()
+            mat.plastic_hardening = " ".join(hard.split())
+            i += 1
+            rows = []
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                s_ = lines[i].strip()
+                if s_ and not s_.startswith("**"):
+                    rows.append((i + 1, s_))
+                i += 1
+            table = []
+            for ln, d in rows:
+                parts = [x.strip() for x in d.split(",") if x.strip()]
+                if len(parts) >= 3:
+                    mat.plastic_temp_dependent = True
+                if len(parts) < 2:
+                    mat.plastic_invalid_reason = (
+                        "L{0}: *PLASTIC com menos de 2 valores (esperado tensao_escoamento, deformacao_plastica): {1}".format(ln, d)
+                    )
+                    continue
+                try:
+                    sy = float(parts[0])
+                    ep = float(parts[1])
+                except ValueError:
+                    mat.plastic_invalid_reason = "L{0}: *PLASTIC com valor invalido: {1}".format(ln, d)
+                    continue
+                table.append((sy, ep))
+            mat.plastic_table = table
             continue
 
         if key == "HYPERELASTIC" and current_material:

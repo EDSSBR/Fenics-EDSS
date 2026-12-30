@@ -34,7 +34,7 @@ SPRING_ELEMENTS = {"SPRINGA", "SPRING1", "SPRING2"}
 # Cartoes interpretados pelo solver.
 IMPLEMENTED_KEYWORDS = {
     "NODE", "ELEMENT", "NSET", "ELSET", "SURFACE", "INCLUDE", "HEADING",
-    "MATERIAL", "ELASTIC", "DENSITY", "CONDUCTIVITY", "HYPERELASTIC",
+    "MATERIAL", "ELASTIC", "DENSITY", "CONDUCTIVITY", "HYPERELASTIC", "PLASTIC",
     "SOLID SECTION", "BOUNDARY", "CLOAD", "DLOAD", "DSLOAD", "AMPLITUDE",
     "EQUATION", "SPRING", "RIGID BODY", "MPC", "ORIENTATION", "TRANSFORM",
     "STEP", "STATIC", "FREQUENCY", "BUCKLE", "HEAT TRANSFER", "END STEP",
@@ -69,6 +69,7 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "DENSITY": set(),
     "CONDUCTIVITY": {"TYPE"},
     "HYPERELASTIC": {"NEO HOOKE", "NEO-HOOKE", "NEOHOOKE"},
+    "PLASTIC": {"HARDENING"},
     "SOLID SECTION": {"ELSET", "MATERIAL", "ORIENTATION"},
     "ORIENTATION": {"NAME", "SYSTEM"},
     "TRANSFORM": {"NSET", "TYPE"},
@@ -110,7 +111,7 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
 
 # Campos de saida implementados por tipo de analise (validados antes do solve).
 IMPLEMENTED_OUTPUT_FIELDS = {
-    "static": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES"},
+    "static": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES", "PEEQ"},
     "frequency": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES"},
     "buckle": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES"},
     "heat": {"NT", "HFL", "RFL"},
@@ -120,7 +121,7 @@ IMPLEMENTED_OUTPUT_FIELDS = {
 # Cartoes conhecidos do CalculiX que ainda nao estao implementados (inclui CFD e
 # eletromagnetismo, recusados pela D3).
 NOT_IMPLEMENTED_KEYWORDS = {
-    "HYPERFOAM", "PLASTIC", "CREEP", "VISCO", "USER MATERIAL", "DEFORMATION PLASTICITY",
+    "HYPERFOAM", "CREEP", "VISCO", "USER MATERIAL", "DEFORMATION PLASTICITY",
     "CYCLIC HARDENING", "RATE DEPENDENT", "MOHR COULOMB", "MOHR COULOMB HARDENING",
     "DAMAGE INITIATION", "DEPVAR", "CHANGE PLASTIC", "CORRELATION LENGTH",
     "INITIAL STRAIN INCREASE", "SPECIFIC GAS CONSTANT",
@@ -412,6 +413,64 @@ def validate_capabilities(model) -> None:
         if getattr(mat, "hyperelastic", False) and getattr(mat, "hyper_n_lines", 0) > 1:
             errors.append("L{0}: *HYPERELASTIC do material {1} com {2} linhas (dependente de temperatura) "
                           "nao implementado.".format(mat.hyper_line, mat.name, mat.hyper_n_lines))
+        if getattr(mat, "has_plastic", False):
+            pl = mat.plastic_line
+            if mat.plastic_hardening != "ISOTROPIC":
+                errors.append(
+                    "L{0}: *PLASTIC, HARDENING={1} nao implementado (suportado apenas HARDENING=ISOTROPIC).".format(
+                        pl, mat.plastic_hardening
+                    )
+                )
+            if mat.plastic_temp_dependent:
+                errors.append(
+                    "L{0}: *PLASTIC do material {1} dependente de temperatura nao implementado.".format(pl, mat.name)
+                )
+            if mat.plastic_invalid_reason:
+                errors.append(mat.plastic_invalid_reason)
+            elif not mat.plastic_table:
+                errors.append("L{0}: *PLASTIC do material {1} sem dados (tabela vazia).".format(pl, mat.name))
+            else:
+                sy0, ep0 = mat.plastic_table[0]
+                if abs(ep0) > 1e-12:
+                    errors.append(
+                        "L{0}: *PLASTIC do material {1} exige deformacao plastica inicial 0.0 (lido {2}).".format(
+                            pl, mat.name, ep0
+                        )
+                    )
+                if sy0 <= 0.0:
+                    errors.append(
+                        "L{0}: *PLASTIC do material {1} exige tensao de escoamento inicial positiva (lido {2}).".format(
+                            pl, mat.name, sy0
+                        )
+                    )
+                for idx_p in range(1, len(mat.plastic_table)):
+                    sy_prev, ep_prev = mat.plastic_table[idx_p - 1]
+                    sy_cur, ep_cur = mat.plastic_table[idx_p]
+                    if ep_cur <= ep_prev:
+                        errors.append(
+                            "L{0}: *PLASTIC do material {1} com deformacao plastica nao crescente "
+                            "({2} <= {3}; multiplas curvas de temperatura ou tabela invalida).".format(
+                                pl, mat.name, ep_cur, ep_prev
+                            )
+                        )
+                        break
+                    if sy_cur < sy_prev:
+                        errors.append(
+                            "L{0}: *PLASTIC do material {1} com amolecimento (tensao {2} < {3}) nao implementado.".format(
+                                pl, mat.name, sy_cur, sy_prev
+                            )
+                        )
+                        break
+            if not mat.has_elastic:
+                errors.append("L{0}: *PLASTIC exige *ELASTIC no material {1}.".format(pl, mat.name))
+            elif getattr(mat, "elastic_type", "ISO") not in ("ISO", "ISOTROPIC"):
+                errors.append(
+                    "L{0}: *PLASTIC com *ELASTIC, TYPE={1} nao implementado (suportado apenas *ELASTIC isotropico).".format(
+                        pl, mat.elastic_type
+                    )
+                )
+            if getattr(mat, "hyperelastic", False):
+                errors.append("L{0}: *PLASTIC combinado com *HYPERELASTIC nao implementado.".format(pl))
 
     on = bool(getattr(model, "hyperelastic", False))
     for n, step in enumerate(model.steps, start=1):
@@ -422,6 +481,23 @@ def validate_capabilities(model) -> None:
                               n, " (o *HYPERELASTIC liga NLGEOM)" if model.hyperelastic else ""))
         if p == "YES":
             on = True
+
+    has_plastic = any(getattr(m, "has_plastic", False) for m in model.materials.values())
+    if has_plastic:
+        for n, (step, is_nl) in enumerate(zip(model.steps, nl), start=1):
+            if is_nl:
+                errors.append(
+                    "Passo {0}: *PLASTIC combinado com NLGEOM nao implementado "
+                    "(plasticidade J2 implementada para pequenas deformacoes; remova NLGEOM).".format(n)
+                )
+            if getattr(step, "equations", None) or getattr(model, "equations", None):
+                errors.append("Passo {0}: *EQUATION com *PLASTIC nao implementado.".format(n))
+            if getattr(model, "mpcs", None):
+                errors.append("Passo {0}: *MPC com *PLASTIC nao implementado.".format(n))
+            if getattr(model, "rigid_bodies", None):
+                errors.append("Passo {0}: *RIGID BODY com *PLASTIC nao implementado.".format(n))
+            if getattr(model, "springs", None):
+                errors.append("Passo {0}: *SPRING com *PLASTIC nao implementado.".format(n))
 
     for n, (step, is_nl) in enumerate(zip(model.steps, nl), start=1):
         if is_nl and step.dloads:

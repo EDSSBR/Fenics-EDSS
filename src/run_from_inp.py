@@ -639,9 +639,17 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
         else:
             if ctx is None:
                 ctx = StaticContext(model, debug=debug, stages=[] if mem_profile_enabled() else None)
+            has_plastic = any(getattr(m, "has_plastic", False) for m in model.materials.values())
             if nl_flags[i]:
                 from fc_nonlinear import run_nlgeom_step
                 result, extra = run_nlgeom_step(
+                    model, step, output_base, ctx, nl_state, solver=solver, rtol=rtol,
+                    auto_lu_max_dofs=auto_lu_max_dofs, debug=debug,
+                )
+            elif has_plastic:
+                from fc_plastic import run_plastic_step
+                ctx.output_step_index = i
+                result, extra = run_plastic_step(
                     model, step, output_base, ctx, nl_state, solver=solver, rtol=rtol,
                     auto_lu_max_dofs=auto_lu_max_dofs, debug=debug,
                 )
@@ -1097,6 +1105,7 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
             "E": "infinitesimal strain cell DG0 (passos lineares); Green-Lagrange (passos NLGEOM)",
             "PRINCIPAL": "algebraic sigma1>=sigma2>=sigma3 with sign, cell DG0",
             "VON_MISES": "cell DG0",
+            "PEEQ": "equivalent plastic strain cell DG0 (average of integration points, *PLASTIC steps)",
             "RF": "residual K_full u - f_ext at constrained DOFs only, plus force/moment totals",
         },
         "static_increments": rec.static_increments if rec else None,
