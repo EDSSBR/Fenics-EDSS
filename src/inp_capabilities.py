@@ -81,9 +81,9 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "STATIC": {"NLGEOM"},
     "HEAT TRANSFER": {"STEADY STATE"},
     "END STEP": set(),
-    "NODE FILE": set(),
+    "NODE FILE": {"GLOBAL"},
     "EL FILE": set(),
-    "NODE PRINT": {"NSET", "TOTALS"},
+    "NODE PRINT": {"NSET", "TOTALS", "GLOBAL"},
     "EL PRINT": {"ELSET", "GLOBAL"},
     "OUTPUT": {"FREQUENCY"},
     "EXPANSION": {"ZERO", "TYPE"},
@@ -300,6 +300,9 @@ def validate_capabilities(model) -> None:
             elif key == "EL PRINT" and pname_u == "GLOBAL" and pval_u != "YES":
                 errors.append("L{0}: *EL PRINT, GLOBAL={1} nao implementado (so sistema global GLOBAL=YES).".format(
                     lineno, pval.strip()))
+            elif key in ("NODE PRINT", "NODE FILE") and pname_u == "GLOBAL" and pval_u != "YES":
+                errors.append("L{0}: *{1}, GLOBAL={2} nao implementado (so sistema global GLOBAL=YES).".format(
+                    lineno, key, pval.strip()))
             elif key == "NODE PRINT" and pname_u == "TOTALS" and pval_u not in ("YES", "NO", "ONLY"):
                 errors.append("L{0}: *NODE PRINT, TOTALS={1} invalido.".format(lineno, pval.strip()))
 

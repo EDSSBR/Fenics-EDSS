@@ -122,3 +122,35 @@ def test_elastic_tipo_desconhecido_recusado(tmp_path):
     res, msg, _ = _run(tmp_path, "foo.inp", inp)
     assert res.returncode == 2, msg
     assert "TYPE=FOO" in msg
+
+@pytest.mark.parametrize("card", ["NODE PRINT, NSET=NALL", "NODE FILE"])
+def test_saida_nodal_global_yes_aceita_com_transform(tmp_path, card):
+    base = _deck(["*ELASTIC", "210000., 0.3"],
+                 extra_before_step="*TRANSFORM, NSET=TIP, TYPE=R" + NL + "0., 1., 0., -1., 0., 0." + NL,
+                 load="*CLOAD" + NL + "TIP, 1, 10." + NL)
+    glob = base.replace("*NODE PRINT, NSET=NALL", "*" + card + ", GLOBAL=YES")
+    r1, m1, _ = _run(tmp_path, "base.inp", base)
+    r2, m2, _ = _run(tmp_path, "global.inp", glob)
+    assert r1.returncode == 0, m1
+    assert r2.returncode == 0, m2
+    assert _u_tip(tmp_path / "out_global.inp") > 0
+    assert _u_tip(tmp_path / "out_global.inp") == pytest.approx(
+        _u_tip(tmp_path / "out_base.inp"), rel=1e-10, abs=0)
+
+
+@pytest.mark.parametrize("card", ["NODE PRINT, NSET=NALL", "NODE FILE"])
+@pytest.mark.parametrize("value", ["NO", "FOO"])
+@pytest.mark.parametrize("transformed", [False, True])
+def test_saida_nodal_global_local_ou_invalido_recusado(tmp_path, card, value, transformed):
+    extra = ("*TRANSFORM, NSET=TIP, TYPE=R" + NL + "0., 1., 0., -1., 0., 0." + NL) if transformed else ""
+    inp = _deck(["*ELASTIC", "210000., 0.3"], extra_before_step=extra)
+    inp = inp.replace("*NODE PRINT, NSET=NALL", "*" + card + ", GLOBAL=" + value)
+    res, msg, _ = _run(tmp_path, "recusa.inp", inp)
+    assert res.returncode == 2, msg
+    assert "*" + card.split(",")[0] + ", GLOBAL=" + value in msg
+    line = next(i + 1 for i, l in enumerate(inp.splitlines()) if "GLOBAL=" in l)
+    assert "L{0}:".format(line) in msg
+    status = tmp_path / "out_recusa.inp" / "run_status.json"
+    if status.exists():
+        import json
+        assert json.loads(status.read_text(encoding="utf-8")).get("solver_run") is False

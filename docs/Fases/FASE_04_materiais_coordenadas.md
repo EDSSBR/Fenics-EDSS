@@ -1,7 +1,7 @@
 # Fase 4 — Materiais e sistemas de coordenadas (D10)
 
 **Branch:** fase4 (worktree /home/valdir/mike-tmp/fenics-f4), rebaseada sobre dev (0be51ed). Criada originalmente a partir da fase3 (4ccefa2).
-**Data:** 30/12/2026. **Status:** implementada, pendente de validação do Luiz.
+**Data:** 30/12/2026. **Status:** implementada e aprovada pelo Luiz em 30/12/2026, sem ressalvas bloqueantes.
 **Referência:** CalculiX 2.23 (ubuntu-calculix:condaforge-2.23).
 
 ## 1. Pendência da F2 (commit separado f3c7274)
@@ -34,13 +34,14 @@ Resultados de 0017, 0019, 0020 e dos sintéticos da F2 inalterados: 0017 |U|máx
 - *TRANSFORM TYPE=R e TYPE=C: *CLOAD em nó transformado é interpretado no sistema local; *BOUNDARY em nó transformado vira restrição linear e·u = valor (inclusive valor não nulo), resolvida pelo solver de vínculos da F2. A última *TRANSFORM de um nó vale, como no CCX.
 - Temperatura: sem *TEMPERATURE/*INITIAL CONDITIONS, o CCX 2.23 usa as constantes da primeira temperatura da tabela (medido: tabela 210000@0 / 105000@100 sem temperatura dá o mesmo resultado que E=210000 constante, mesmo quando a primeira temperatura é 20). A Fase 4 segue isso, com aviso no log. Com campo de temperatura, continua recusado (Fase 6). Dois testes da F0 que exigiam a recusa foram ajustados.
 - Novo módulo src/fc_materials.py. O caminho isotrópico não foi alterado.
+- Após o parecer do Luiz: *NODE PRINT, GLOBAL=YES e *NODE FILE, GLOBAL=YES são aceitos, porque a saída já é no sistema global. Testes em tests/test_phase4_materials.py: 2 casos de aceite com *TRANSFORM (resultado igual ao da carta sem GLOBAL) e 8 casos de recusa antes do solve (GLOBAL=NO e GLOBAL=FOO, com e sem *TRANSFORM). Quando a carta vem sem o parâmetro GLOBAL, o comportamento anterior foi mantido: a saída continua global.
 
 ## 4. Recusado (D1, exit 2 antes do solve)
 
 - *NODE, SYSTEM=: o CCX não tem esse parâmetro (nodes.f emite "*WARNING reading *NODE: parameter not recognized" e lê as coordenadas como cartesianas). Continua recusado.
 - *ORIENTATION definida por *DISTRIBUTION (0030 beampo4) e a carta *DISTRIBUTION.
 - *ORIENTATION, DEFINITION=COORDINATES (sintaxe Abaqus do 0028): o CCX só avisa e ignora; pela D1 continua recusado.
-- *NODE PRINT, GLOBAL=YES continua recusado (afeta só a impressão do CCX).
+- *NODE PRINT e *NODE FILE com GLOBAL diferente de YES: GLOBAL=NO (inclusive com orientação local por *TRANSFORM), vazio ou inválido. A saída continua sendo global, como em *EL PRINT. *EL FILE com GLOBAL= continua recusado.
 - Ortotrópico/anisotrópico com NLGEOM.
 - Tipos de *ELASTIC desconhecidos.
 
@@ -79,17 +80,19 @@ Observação: o CCX imprime deslocamentos de nós transformados no sistema local
 
 - 0031 aniso: roda e bate com o CCX (acima).
 - 0028 c3d6: recusado por *MEMBRANE e por DEFINITION=COORDINATES.
-- 0029 beamptrans: recusado por *NODE PRINT, GLOBAL=YES e por *AMPLITUDE com NLGEOM (passo 1 NLGEOM). A versão linear adaptada bate.
+- 0029 beamptrans: anteriormente recusado por *NODE PRINT, GLOBAL=YES e por *AMPLITUDE com NLGEOM. Depois de aceitar GLOBAL=YES, continua recusado com exit 2 somente por *AMPLITUDE com NLGEOM, que fica para a Fase 8. A versão linear adaptada bate.
 - 0030 beampo4: recusado (*DISTRIBUTION).
 
 ## 8. Limitações e pendências
 
-- Validação do Luiz; depois, merge conforme o retorno. O rebase sobre o dev já foi feito.
+- Validação do Luiz concluída: aprovado, sem ressalvas bloqueantes (seção 10). O rebase sobre o dev já foi feito.
 - *DISTRIBUTION de orientação não implementado.
 - Campo de temperatura com propriedades dependentes de temperatura: Fase 6.
 - *TRANSFORM com NLGEOM não validado.
 - MPC, molas e equações em nós com *TRANSFORM não foram testados.
 - Reações em nós com *BOUNDARY local são calculadas no sistema global.
+- O campo cauchy_stress do VTU é gravado no sistema GLOBAL (src/run_from_inp.py, linhas ~608-612). O *EL PRINT do CCX usa GLOBAL=NO por padrão e grava no sistema da *ORIENTATION (sufixo CYL no cilíndrico). Rotacionando para o mesmo sistema, a diferença fica em ~0,1%, que é a diferença entre a média na célula e os pontos de integração. Fica para uma fase futura gravar também no sistema local quando houver GLOBAL=NO.
+- Saída nodal no sistema local para *NODE PRINT e *NODE FILE com GLOBAL=NO: não implementada, continua recusada.
 
 ## 9. Rebase sobre dev (0be51ed)
 
@@ -103,3 +106,18 @@ Comando: git rebase --onto 0be51ed 4ccefa2 fase4, no worktree /home/valdir/mike-
 Único conflito: docs/PLANO_AGILE_CARTAS_CCX.md, nas linhas das Fases 3 e 4. Mantida a linha da Fase 3 do dev (integrada, com as ressalvas do Luiz corrigidas) e a linha da Fase 4 da branch. A matriz foi combinada automaticamente; os catálogos e os exemplos 0009/0010 são os do dev (68a104f e 9728dfc). Preservados o C3D6 com os 2 pontos de integração do CCX e a recusa do C3D15, sem o protótipo.
 
 A suíte, os 13 casos contra o CCX e a regressão foram executados em d7d6ecf. O commit seguinte altera somente este memorial. Branch pronta para validação, sem merge no dev.
+
+## 10. Parecer do Luiz (30/12/2026, 13:13, horário de Brasília)
+
+**Aprovado**, sem ressalvas bloqueantes, sobre fase4 em f3c7274, d7d6ecf e b31cc31. Reprodução do Luiz contra o CCX 2.23:
+
+- 0031 aniso original: 1,3e-7. Valida a ordem das 21 constantes e a convenção D1212 = G.
+- 0029 adaptado com GLOBAL=YES: 6,2e-8 e 4,9e-8.
+- Anel com ENGINEERING CONSTANTS sob pressão interna, nas orientações cilíndrica, retangular e retangular girada 30°: entre 8e-8 e 9e-8.
+- Tabela de temperatura sem campo de temperatura: usa a primeira linha, igual ao CCX, nas duas ordens.
+- Recusas do f3c7274: o CCX dá exit 201 e o Fenics-EDSS dá exit 2 antes do solve.
+- Suíte fora do Docker: 253 de 255 passaram; as 2 falhas são de ambiente.
+
+Os dois itens de backlog não bloqueantes foram tratados: a saída cauchy_stress do VTU está documentada na seção 8, e *NODE PRINT / *NODE FILE passaram a aceitar GLOBAL=YES.
+
+Suíte completa no Docker edss/fenicsx:dev após estes ajustes: **265 passed**, 0 falhas (255 anteriores + 10 casos novos).

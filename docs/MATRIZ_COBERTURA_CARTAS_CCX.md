@@ -146,9 +146,9 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
-| `*NODE FILE` | parcial | existente | 0001 - Beam_2elem |
+| `*NODE FILE` | parcial (`GLOBAL=YES` aceito; `GLOBAL=NO` recusado) | existente | 0001 - Beam_2elem |
 | `*EL FILE` | parcial | 11 | 0082 - EL_FILE_patch_c3d8i |
-| `*NODE PRINT` | parcial | 0011 | 0011 - DENSITY_achtelg |
+| `*NODE PRINT` | parcial (`GLOBAL=YES` aceito; `GLOBAL=NO` recusado) | 0011 | 0011 - DENSITY_achtelg |
 | `*EL PRINT` | parcial | 0011 | 0011 - DENSITY_achtelg |
 | `*OUTPUT` | parcial | 11 | 0084 - OUTPUT_beam_sens_ps13 |
 | `*NODE OUTPUT` | parcial (via *OUTPUT) | 11 | — (sem deck na suíte) |
