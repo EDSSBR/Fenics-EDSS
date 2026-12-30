@@ -956,6 +956,7 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
                      profile=None, restrictions=None):
     rec = model.fc_record
     honored = None
+    hon_union = []
     artifacts = []
     reactions = None
     solver_info = None
@@ -963,6 +964,7 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
     for _res, extra in results:
         h = list(extra.get("honored") or [])
         honored = h if honored is None else [f for f in honored if f in h]
+        hon_union = sorted(set(hon_union) | set(h))
         artifacts.extend(extra.get("artifacts") or [])
         reactions = extra.get("reactions") or reactions
         solver_info = extra.get("solver_info") or solver_info
@@ -1000,6 +1002,9 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
     elif analysis <= {"frequency", "buckle", "dynamic", "modal dynamic", "steady state dynamics"}:
         # Fase 7: historico de U e V no CSV; VTU com o deslocamento final.
         requested = ["U"]
+        if analysis & {"dynamic", "modal dynamic"}:
+            # O CSV *_dyn_history grava U e V; o passo *FREQUENCY anterior so grava U.
+            honored = [f for f in hon_union if f in ("U", "V")]
     elif analysis & {"frequency", "buckle"}:
         static_h = [f for s in steps_info if s.get("analysis") == "static" for f in (s.get("honored") or [])]
         honored = sorted(set(static_h) | set(honored))

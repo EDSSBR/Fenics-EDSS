@@ -93,3 +93,12 @@ O maior erro medido e 2,16e-7. Esses erros sao compativeis com o arredondamento 
 - Suite completa no Docker edss/fenicsx:dev: **304 passed**, 0 failed, incluindo os 9 testes da Fase 7.
 - Exemplos 0001-0008: 8/8 status=ok; VTU, reacoes e valores do manifesto identicos aos da linha de base.
 - Rodas (--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10): ALWHEEL 1.5246356158785555 e RODAGEN 0.35310747627628364, identicas as referencias.
+
+## 7. Ressalvas do Luiz sobre 6dea2ff
+
+1. *DAMPING Rayleigh do material sem *MODAL DAMPING: em *MODAL DYNAMIC e *STEADY STATE DYNAMICS o Fenics-EDSS agora ignora o *DAMPING do material, como o CCX 2.23, e grava um AVISO no log citando a linha. No *DYNAMIC direto o *DAMPING continua valendo. No deck do Luiz (md_damping), o U3 do no 13 diferia 3,6% antes e difere 2,7e-7 depois. No SSD com apenas o *DAMPING do material, as partes real e imaginaria de U3 batem com o CCX em 2,5e-7 fora das duas ressonancias exatas, que sao singulares sem amortecimento.
+2. *AMPLITUDE, DEFINITION=PERIODIC: recusado antes do solve com exit 2 e a mensagem "L1: *AMPLITUDE 'SEN', DEFINITION=PERIODIC nao suportado", citando linha e cartao. Outras DEFINITION diferentes de TABULAR tambem sao recusadas assim.
+3. *NODE PRINT com ENER: o CCX 2.23 avisa "label not applicable or unknown" e continua (exit 0). O Fenics-EDSS faz o mesmo: AVISO no log citando a linha, e U e V seguem gravados.
+4. Manifesto: os passos *DYNAMIC e *MODAL DYNAMIC declaram honored ["U", "V"], e honored_fields passa a ser ["U", "V"] quando ha historico *_dyn_history (que grava U e V). O SSD, cujo CSV traz U real e imaginario, continua ["U"].
+
+Backlog: saida de aceleracao A, *DYNAMIC EXPLICIT, incremento automatico e NaN (ou valor enorme) na ressonancia exata sem amortecimento.

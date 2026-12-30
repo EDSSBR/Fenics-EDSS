@@ -93,3 +93,98 @@ def test_dinamica_contra_ccx(name, tmp_path):
     error = max(abs(a - b) for a, b in compared) / scale
     print(f"F7 {name}: erro normalizado = {error:.6e}")
     assert error <= TOL, (name, error, TOL)
+
+
+# --- Ressalvas do Luiz na validacao da Fase 7 (6dea2ff) ---
+
+def _run(name, tmp_path):
+    out = tmp_path / "out"
+    r = subprocess.run(
+        [sys.executable, str(ROOT / "src" / "run_from_inp.py"),
+         str(FIX / (name + ".inp")), "--output-dir", str(out)],
+        capture_output=True, text=True,
+    )
+    return r, out, r.stdout + r.stderr
+
+
+def _read_csv(path):
+    with open(path, newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        return header, [list(map(float, row)) for row in reader]
+
+
+def test_modal_dynamic_ignora_damping_do_material(tmp_path):
+    # Deck do Luiz: *MODAL DYNAMIC sem *MODAL DAMPING, com *DAMPING Rayleigh no material.
+    # O CCX 2.23 ignora esse *DAMPING; antes da correcao o U3 diferia 3,6%.
+    r, out, log = _run("md_damping_material", tmp_path)
+    assert r.returncode == 0, log
+    assert "*DAMPING" in log and "ignorado em *MODAL DYNAMIC" in log, log
+    hist = list(out.glob("*_dyn_history.csv"))
+    assert len(hist) == 1
+    header, fe = _read_csv(hist[0])
+    _, ref = _read_csv(FIX / "md_damping_material_ccx.csv")
+    assert len(ref) == 160
+    col = header.index("U3_13")
+    fd = {round(row[0], 10): row[col] for row in fe}
+    pairs = [(fd[round(t, 10)], u) for t, u in ref]
+    scale = max(abs(u) for _, u in pairs)
+    error = max(abs(a - b) for a, b in pairs) / scale
+    print(f"F7 md_damping_material: erro normalizado = {error:.6e}")
+    assert error <= TOL, error
+    manifest = json.loads((out / "run_manifest.json").read_text())
+    assert manifest["honored_fields"] == ["U", "V"], manifest["honored_fields"]
+    md = [s for s in manifest["steps"] if s["analysis"] == "modal dynamic"]
+    assert md and md[0]["honored"] == ["U", "V"]
+    assert any(c.startswith("V3_13") for c in header)
+
+
+def test_ssd_ignora_damping_do_material(tmp_path):
+    # *STEADY STATE DYNAMICS sem *MODAL DAMPING, com *DAMPING Rayleigh no material.
+    r, out, log = _run("ssd_damping_material", tmp_path)
+    assert r.returncode == 0, log
+    assert "*DAMPING" in log and "ignorado em *STEADY STATE DYNAMICS" in log, log
+    hist = list(out.glob("*_ssd_history.csv"))
+    assert len(hist) == 1
+    header, fe = _read_csv(hist[0])
+    _, ref = _read_csv(FIX / "ssd_damping_material_ccx.csv")
+    ir, ii = header.index("U3_13_re"), header.index("U3_13_im")
+    assert len(fe) == len(ref)
+    compared = []
+    singular = 0
+    # Sem amortecimento a resposta na ressonancia exata e singular: o Fenics-EDSS
+    # grava NaN ou um valor enorme, e o CCX imprime um valor enorme de sinal
+    # arbitrario (limitacao conhecida, backlog). Esses pontos ficam fora.
+    finite_ref = sorted(max(abs(ur), abs(ui)) for _, ur, ui in ref if math.isfinite(ur))
+    typical = finite_ref[len(finite_ref) // 2]
+    for row, (f, ur, ui) in zip(fe, ref):
+        assert abs(row[0] - f) <= 5.000001e-7 * abs(f)
+        if max(abs(ur), abs(ui)) > 1e6 * typical:
+            singular += 1
+            continue
+        if not (math.isfinite(row[ir]) and math.isfinite(row[ii])):
+            # Ressonancia exata sem amortecimento: ponto singular (limitacao conhecida).
+            singular += 1
+            continue
+        compared += [(row[ir], ur), (row[ii], ui)]
+    assert singular <= 2
+    scale = max(abs(b) for _, b in compared)
+    error = max(abs(a - b) for a, b in compared) / scale
+    print(f"F7 ssd_damping_material: erro normalizado = {error:.6e}, singulares = {singular}")
+    assert error <= TOL, error
+
+
+def test_amplitude_periodic_recusada(tmp_path):
+    r, out, log = _run("periodic", tmp_path)
+    assert r.returncode == 2, log
+    assert "L1: *AMPLITUDE 'SEN', DEFINITION=PERIODIC nao suportado" in log, log
+    assert "tempos fora de ordem" not in log
+
+
+def test_node_print_ener_avisa(tmp_path):
+    # O CCX 2.23 avisa ("label not applicable or unknown") e segue; nunca silencioso.
+    r, out, log = _run("ener_node_print", tmp_path)
+    assert r.returncode == 0, log
+    assert "AVISO: L194: campo 'ENER' em *NODE PRINT" in log, log
+    manifest = json.loads((out / "run_manifest.json").read_text())
+    assert manifest["honored_fields"] == ["U", "V"], manifest["honored_fields"]

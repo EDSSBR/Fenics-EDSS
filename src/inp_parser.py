@@ -890,6 +890,12 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 raise FCProfileError("L{0}: *AMPLITUDE sem parametro NAME=. Cartao: {1}".format(lineno, line))
             tmode = (_param_val(line, "TIME") or "STEP TIME").strip().upper()
             tmode = " ".join(tmode.split())
+            defin = _param_val(line, "DEFINITION")
+            if defin is not None and defin.strip().upper() != "TABULAR":
+                raise FCProfileError(
+                    "L{0}: *AMPLITUDE '{1}', DEFINITION={2} nao suportado (nao implementado no FenicsEDSS; "
+                    "so a forma tabular padrao). Cartao: {3}".format(lineno, aname, defin.strip().upper(), line.strip())
+                )
             sx_s = _param_val(line, "SHIFTX")
             sy_s = _param_val(line, "SHIFTY")
             try:

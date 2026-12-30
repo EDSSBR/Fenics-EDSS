@@ -504,6 +504,15 @@ def validate_capabilities(model) -> None:
         for req in rec.requests:
             cname = kind_card.get(req.kind, req.kind.upper())
             for fld in req.fields:
+                if akind == "dynamic" and req.kind == "node_print" and fld == "ENER":
+                    # CCX 2.23: "*WARNING reading *NODE PRINT: label not applicable or unknown", nao fatal.
+                    model.phase4_warnings = getattr(model, "phase4_warnings", [])
+                    w = ("AVISO: L{0}: campo 'ENER' em *NODE PRINT nao se aplica a nos; ignorado, como no "
+                         "CCX 2.23 (label not applicable or unknown). ENER e grandeza de elemento."
+                         .format(req.line))
+                    if w not in model.phase4_warnings:
+                        model.phase4_warnings.append(w)
+                    continue
                 if fld not in allowed_fields:
                     errors.append(
                         "L{0}: campo de saida '{1}' em *{2} nao implementado para analise {3} "

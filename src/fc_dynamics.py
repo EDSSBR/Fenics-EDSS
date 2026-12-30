@@ -377,7 +377,7 @@ def run_dynamic_step(model, step, output_base, ctx, state, debug=0):
     from job_io import write_vtk_function
     write_vtk_function(ctx.domain.comm, uh, output_base, debug=debug)
     umax = float(np.max(np.abs(u_sol))) if u_sol.size else 0.0
-    extra = {"analysis": "dynamic", "honored": ["U"], "artifacts": [{"path": path, "field": "U,V"}], "u_max": umax,
+    extra = {"analysis": "dynamic", "honored": ["U", "V"], "artifacts": [{"path": path, "field": "U,V"}], "u_max": umax,
              "n_increments": ninc, "alpha": alpha, "history": path,
              "rayleigh": [ra, rb] if C is not None else None}
     return uh, extra
@@ -501,11 +501,15 @@ def _zeta_modes(step, model, omegas):
     n = len(omegas)
     z = [0.0] * n
     if md is None:
+        # O CCX 2.23 so usa *MODAL DAMPING em *MODAL DYNAMIC e *STEADY STATE
+        # DYNAMICS; o *DAMPING Rayleigh do material vale apenas no *DYNAMIC direto.
         ray = getattr(model, "rayleigh", None)
         if ray:
-            am, bm, _ = ray
-            for j, w in enumerate(omegas):
-                z[j] = 0.0 if w <= 1e-10 else (am + bm * w * w) / (2.0 * w)
+            am, bm, ln = ray
+            proc = "*STEADY STATE DYNAMICS" if step.analysis_type == "steady state dynamics" else "*MODAL DYNAMIC"
+            print("AVISO: L{0}: *DAMPING, ALPHA={1}, BETA={2} do material ignorado em {3}, como no CCX 2.23 "
+                  "(nesses procedimentos o amortecimento vem so de *MODAL DAMPING); amortecimento modal nulo."
+                  .format(ln, am, bm, proc))
         return z
     if md["rayleigh"]:
         row = md["rows"][0] if md["rows"] else []
@@ -587,7 +591,7 @@ def run_modal_dynamic_step(model, step, output_base, ctx, state, debug=0):
     uh.name = "displacement"
     from job_io import write_vtk_function
     write_vtk_function(ctx.domain.comm, uh, output_base, debug=debug)
-    extra = {"analysis": "modal dynamic", "honored": ["U"], "artifacts": [{"path": path, "field": "U,V"}],
+    extra = {"analysis": "modal dynamic", "honored": ["U", "V"], "artifacts": [{"path": path, "field": "U,V"}],
              "u_max": float(np.max(np.abs(u_sol))) if u_sol.size else 0.0, "n_increments": ninc,
              "history": path, "n_modes_used": len(omegas)}
     return uh, extra
