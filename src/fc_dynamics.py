@@ -369,3 +369,217 @@ def run_dynamic_step(model, step, output_base, ctx, state, debug=0):
              "n_increments": ninc, "alpha": alpha, "history": path,
              "rayleigh": [ra, rb] if C is not None else None}
     return uh, extra
+
+
+def _fsub(time, t, a, b, dd, h1, h2, h3, h4):
+    fexp = math.exp(-h1 * t)
+    fsin = math.sin(dd * t)
+    fcos = math.cos(dd * t)
+    h8 = (a + b * time) * fexp / h2
+    h9 = -b * fexp / h2
+    h10 = -h8 * h1
+    h11 = h8 * dd
+    h12 = h9 * (-h1 * t - h3 / h2)
+    h13 = h9 * (dd * t + h4)
+    func = h10 * fsin - h11 * fcos + h12 * fsin - h13 * fcos
+    funcp = -h1 * func + dd * (h10 * fcos + h11 * fsin + h12 * fcos + h13 * fsin)
+    return func, funcp
+
+
+def _fcrit(time, t, a, b, h1, h2, h3, h4):
+    fexp = math.exp(-h1 * t)
+    func = ((a + b * time) * (-t * h2 - h3) - b * (-t * t * h2 - 2.0 * t * h3 - 2.0 * h4)) * fexp
+    funcp = ((a + b * time) * t - b * (h3 + t * h2 + t * t)) * fexp
+    return func, funcp
+
+
+def _fsuper(time, t, a, b, h1, h2, h3, h4, h5, h6):
+    fexm = math.exp(h1 * t)
+    fexp = math.exp(-h2 * t)
+    func = (a + b * time) * (fexm * h3 + fexp * h4) - b * (fexm * (t * h3 - h5) + fexp * (t * h4 + h6))
+    funcp = (a + b * time) * (fexm - fexp) - b * (fexm * (t - h3) - fexp * (t + h4))
+    return func, funcp
+
+
+def _modal_advance(dj, zetaj, a, b, time, time0, dtime, cd, cv):
+    """Um incremento modal, traducao de dyna.c (ccx 2.23). a + b*t = carga modal."""
+    if abs(dj) <= 1e-10:
+        tend = time
+        tstart = time0
+        s = tend * (a * time + tend * ((b * time - a) / 2.0 - b * tend / 3.0)) - tstart * (
+            a * time + tstart * ((b * time - a) / 2.0 - b * tstart / 3.0))
+        sp = tend * (a + b * tend / 2.0) - tstart * (a + b * tstart / 2.0)
+        return s + cd + dtime * cv, sp + cv
+    if zetaj < 1.0 - 1e-6:
+        ddj = dj * math.sqrt(1.0 - zetaj * zetaj)
+        h1 = zetaj * dj
+        h2 = h1 * h1 + ddj * ddj
+        h3 = h1 * h1 - ddj * ddj
+        h4 = 2.0 * h1 * ddj / h2
+        h14 = h1 / ddj
+        f1 = _fsub(time, dtime, a, b, ddj, h1, h2, h3, h4)
+        f0 = _fsub(time, 0.0, a, b, ddj, h1, h2, h3, h4)
+        s = f1[0] - f0[0]
+        sp = f1[1] - f0[1]
+        fexp = math.exp(-h1 * dtime)
+        fsin = math.sin(ddj * dtime)
+        fcos = math.cos(ddj * dtime)
+        q = s / ddj + fexp * (fcos + zetaj / math.sqrt(1.0 - zetaj * zetaj) * fsin) * cd + fexp * fsin * cv / ddj
+        qp = sp / ddj + fexp * ((-h1 + ddj * h14) * fcos + (-ddj - h1 * h14) * fsin) * cd + fexp * (
+            -h1 * fsin + ddj * fcos) * cv / ddj
+        return q, qp
+    if zetaj > 1.0 + 1e-6:
+        ddj = dj * math.sqrt(zetaj * zetaj - 1.0)
+        h1 = ddj - zetaj * dj
+        h2 = ddj + zetaj * dj
+        h3 = 1.0 / h1
+        h4 = 1.0 / h2
+        h5 = h3 * h3
+        h6 = h4 * h4
+        f1 = _fsuper(time, dtime, a, b, h1, h2, h3, h4, h5, h6)
+        f0 = _fsuper(time, 0.0, a, b, h1, h2, h3, h4, h5, h6)
+        s = f1[0] - f0[0]
+        sp = f1[1] - f0[1]
+        fexm = math.exp(h1 * dtime)
+        fexp = math.exp(-h2 * dtime)
+        h14 = zetaj * dj / ddj
+        q = s / (2.0 * ddj) + (fexm + fexp) * cd / 2.0 + zetaj * (fexm - fexp) / (2.0 * math.sqrt(zetaj * zetaj - 1.0)) * cd + (fexm - fexp) * cv / (2.0 * ddj)
+        qp = sp / (2.0 * ddj) + (h1 * fexm - h2 * fexp) * cd / 2.0 + (h14 * cd + cv / ddj) * (h1 * fexm + h2 * fexp) / 2.0
+        return q, qp
+    h1 = zetaj * dj
+    h2 = 1.0 / h1
+    h3 = h2 * h2
+    h4 = h2 * h3
+    f1 = _fcrit(time, dtime, a, b, h1, h2, h3, h4)
+    f0 = _fcrit(time, 0.0, a, b, h1, h2, h3, h4)
+    s = f1[0] - f0[0]
+    sp = f1[1] - f0[1]
+    fexp = math.exp(-h1 * dtime)
+    q = s + fexp * ((1.0 + h1 * dtime) * cd + dtime * cv)
+    qp = sp + fexp * (-h1 * h1 * dtime * cd + (1.0 - h1 * dtime) * cv)
+    return q, qp
+
+
+def _modal_basis(ctx, model, state):
+    from fc_eigen import _solve_slepc_frequency, _build_free_or_constrained_system, _assemble_mass_petsc
+    from dolfinx.fem.petsc import assemble_matrix
+    fs = state.get("freq_step")
+    if fs is None:
+        raise FCProfileError("Passo modal sem *FREQUENCY, STORAGE=YES anterior.")
+    K_raw = assemble_matrix(ctx.a_form)
+    K_raw.assemble()
+    M_raw, _a, _b = _assemble_mass_petsc(ctx, model)
+    info = _build_free_or_constrained_system(ctx, model, fs, K_raw, M_raw, allow_unconstrained=True)
+    n_modes = int(fs.frequency_n_modes or 1)
+    pairs, _si = _solve_slepc_frequency(info["K_p"], info["B_p"], ctx.domain.comm, n_modes,
+                                        fs.frequency_f_min, fs.frequency_f_max, info["n_red"], debug=0)
+    max_lam = max((abs(l) for l, _ in pairs), default=1.0)
+    rb_tol = max(1e-6, 1e-10 * max_lam)
+    omegas = []
+    vecs = []
+    for lam, y in pairs:
+        lam_c = 0.0 if (lam < 0.0 and abs(lam) <= rb_tol) else lam
+        omegas.append(math.sqrt(max(0.0, lam_c)))
+        vecs.append(np.asarray(y, dtype=np.float64))
+    return omegas, vecs, info["n_red"]
+
+
+def _zeta_modes(step, model, omegas):
+    md = step.modal_damping
+    n = len(omegas)
+    z = [0.0] * n
+    if md is None:
+        ray = getattr(model, "rayleigh", None)
+        if ray:
+            am, bm, _ = ray
+            for j, w in enumerate(omegas):
+                z[j] = 0.0 if w <= 1e-10 else (am + bm * w * w) / (2.0 * w)
+        return z
+    if md["rayleigh"]:
+        row = md["rows"][0] if md["rows"] else []
+        am = row[2] if len(row) > 2 and row[2] is not None else 0.0
+        bm = row[3] if len(row) > 3 and row[3] is not None else 0.0
+        for j, w in enumerate(omegas):
+            z[j] = 0.0 if w <= 1e-10 else (am + bm * w * w) / (2.0 * w)
+        return z
+    for row in md["rows"]:
+        lo = int(row[0]) if row and row[0] is not None else 1
+        hi = int(row[1]) if len(row) > 1 and row[1] is not None else lo
+        zz = row[2] if len(row) > 2 and row[2] is not None else 0.0
+        for m in range(lo, hi + 1):
+            if 1 <= m <= n:
+                z[m - 1] = zz
+    return z
+
+
+def run_modal_dynamic_step(model, step, output_base, ctx, state, debug=0):
+    mark_solver_started()
+    sysd = _prepare(ctx, model, step)
+    omegas, vecs, n_red_f = _modal_basis(ctx, model, state)
+    if n_red_f != sysd["n_red"]:
+        raise FCProfileError("L{0}: *MODAL DYNAMIC com apoios diferentes do passo *FREQUENCY nao implementado.".format(step.dyn_line))
+    Phi = np.column_stack(vecs) if vecs else np.zeros((sysd["n_red"], 0))
+    zeta = _zeta_modes(step, model, omegas)
+    loads = step.step_loads_only
+    M = sysd["M"]
+    u0, v0, hu, hv = _ic_vectors(model, sysd)
+    if state.get("modal_end") is not None and not hu and not hv:
+        u0, v0 = state["modal_end"]
+    cd = Phi.T @ (M @ u0)
+    cv = Phi.T @ (M @ v0)
+    dt0 = float(step.dyn_dt)
+    period = float(step.dyn_period)
+    t_total0 = state.get("total", 0.0)
+    table = _node_table(ctx, model, sysd)
+    header = ["step_time", "total_time"]
+    for nid, _d in table:
+        header += ["U{0}_{1}".format(c, nid) for c in (1, 2, 3)]
+    for nid, _d in table:
+        header += ["V{0}_{1}".format(c, nid) for c in (1, 2, 3)]
+    rows = []
+
+    def record(ts, u, v):
+        vals = ["{0:.10e}".format(ts), "{0:.10e}".format(t_total0 + ts)]
+        for arr in _rows_nodes(sysd, table, u):
+            vals += ["{0:.10e}".format(x) for x in arr]
+        for arr in _rows_nodes(sysd, table, v):
+            vals += ["{0:.10e}".format(x) for x in arr]
+        rows.append(vals)
+
+    record(0.0, Phi @ cd, Phi @ cv)
+    t = 0.0
+    p_prev = Phi.T @ _load_at(ctx, model, step, sysd, 0.0, t_total0, loads)
+    ninc = 0
+    while t < period - 1e-10 * period:
+        dt = min(dt0, period - t)
+        t_new = t + dt
+        p_new = Phi.T @ _load_at(ctx, model, step, sysd, t_new, t_total0 + t_new, loads)
+        for l, w in enumerate(omegas):
+            bb = (p_new[l] - p_prev[l]) / dt
+            aa = p_new[l] - bb * t_new
+            cd[l], cv[l] = _modal_advance(w, zeta[l], aa, bb, t_new, t, dt, cd[l], cv[l])
+        p_prev = p_new
+        t = t_new
+        ninc += 1
+        record(t, Phi @ cd, Phi @ cv)
+    u = Phi @ cd
+    v = Phi @ cv
+    state["modal_end"] = (u, v)
+    state["total"] = t_total0 + period
+    path = _write_history(output_base, header, rows)
+    _e, u_sol = _expand(sysd, u)
+    from dolfinx import fem
+    uh = fem.Function(ctx.V)
+    uh.x.array[:] = u_sol
+    uh.x.scatter_forward()
+    uh.name = "displacement"
+    from job_io import write_vtk_function
+    write_vtk_function(ctx.domain.comm, uh, output_base, debug=debug)
+    extra = {"analysis": "modal dynamic", "honored": ["U"], "artifacts": [{"path": path, "field": "U,V"}],
+             "u_max": float(np.max(np.abs(u_sol))) if u_sol.size else 0.0, "n_increments": ninc,
+             "history": path, "n_modes_used": len(omegas)}
+    return uh, extra
+
+
+def run_steady_state_step(model, step, output_base, ctx, state, debug=0):
+    raise FCProfileError("L{0}: *STEADY STATE DYNAMICS ainda nao implementado nesta etapa.".format(step.dyn_line))
