@@ -107,8 +107,8 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*STEP` | parcial | existente | 0001 - Beam_2elem |
 | `*END STEP` | suportada/parcial | existente | 0001 - Beam_2elem |
 | `*STATIC` | parcial | existente | 0001 - Beam_2elem |
-| `*FREQUENCY` | recusada | 5 | 0020 - SPRING_FREQUENCY_spring3 |
-| `*BUCKLE` | recusada | 5 | 0032 - BUCKLE_beam8b |
+| `*FREQUENCY` | suportada (SLEPc GHEP/shift-invert, faixa Hz, STORAGE, corpo rígido, participação/massa efetiva, D7, vínculos F2; PERTURBATION/GLOBAL/CYCMPC/NLGEOM recusados) | 5 (branch fase5) | 0020 - SPRING_FREQUENCY_spring3 |
+| `*BUCKLE` | suportada (pré-carga estática linear + K_g, SLEPc GHEP, vínculos F2; NLGEOM/HYPERELASTIC recusados) | 5 (branch fase5) | 0032 - BUCKLE_beam8b |
 | `*HEAT TRANSFER` | parcial (só STEADY STATE) | existente; transiente em 6 | 0007 - Beam_thermal |
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | recusada | 6 | 0040 - UNCOUPLED_TEMP_DISP_thermomech2 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | recusada | 6 | 0035 - SPECIFIC_HEAT_ring4 |

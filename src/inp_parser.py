@@ -226,6 +226,14 @@ class Step:
     equations: List[Equation] = field(default_factory=list)
     equation_removes: List[EquationRemove] = field(default_factory=list)
     equation_remove_all: bool = False
+    frequency_n_modes: Optional[int] = None
+    frequency_f_min: Optional[float] = None
+    frequency_f_max: Optional[float] = None
+    frequency_storage: bool = False
+    frequency_line: int = 0
+    buckle_n_modes: Optional[int] = None
+    buckle_accuracy: Optional[float] = None
+    buckle_line: int = 0
 
 
 @dataclass
@@ -1239,6 +1247,83 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
             i += 1
             continue
 
+        if key == "FREQUENCY":
+            if current_step is None:
+                raise FCProfileError(
+                    "L{0}: *FREQUENCY fora de *STEP (o CalculiX exige procedimentos dentro de *STEP).".format(lineno)
+                )
+            current_step.analysis_type = "frequency"
+            current_step.frequency_line = lineno
+            st_val = _param_val(line, "STORAGE")
+            current_step.frequency_storage = (st_val is not None and st_val.strip().upper() == "YES")
+            i += 1
+            while i < len(lines):
+                s = lines[i].strip()
+                if not s or s.startswith("**"):
+                    i += 1
+                    continue
+                if _is_keyword_line(s):
+                    break
+                parts = [p.strip() for p in s.split(",")]
+                if parts and parts[0]:
+                    try:
+                        current_step.frequency_n_modes = int(float(parts[0]))
+                    except ValueError:
+                        raise FCProfileError(
+                            "L{0}: numero de modos invalido em *FREQUENCY: {1!r}.".format(i + 1, parts[0])
+                        )
+                if len(parts) >= 2 and parts[1]:
+                    try:
+                        current_step.frequency_f_min = float(parts[1])
+                    except ValueError:
+                        raise FCProfileError(
+                            "L{0}: frequencia minima invalida em *FREQUENCY: {1!r}.".format(i + 1, parts[1])
+                        )
+                if len(parts) >= 3 and parts[2]:
+                    try:
+                        current_step.frequency_f_max = float(parts[2])
+                    except ValueError:
+                        raise FCProfileError(
+                            "L{0}: frequencia maxima invalida em *FREQUENCY: {1!r}.".format(i + 1, parts[2])
+                        )
+                i += 1
+                break
+            continue
+
+        if key == "BUCKLE":
+            if current_step is None:
+                raise FCProfileError(
+                    "L{0}: *BUCKLE fora de *STEP (o CalculiX exige procedimentos dentro de *STEP).".format(lineno)
+                )
+            current_step.analysis_type = "buckle"
+            current_step.buckle_line = lineno
+            i += 1
+            while i < len(lines):
+                s = lines[i].strip()
+                if not s or s.startswith("**"):
+                    i += 1
+                    continue
+                if _is_keyword_line(s):
+                    break
+                parts = [p.strip() for p in s.split(",")]
+                if parts and parts[0]:
+                    try:
+                        current_step.buckle_n_modes = int(float(parts[0]))
+                    except ValueError:
+                        raise FCProfileError(
+                            "L{0}: numero de modos invalido em *BUCKLE: {1!r}.".format(i + 1, parts[0])
+                        )
+                if len(parts) >= 2 and parts[1]:
+                    try:
+                        current_step.buckle_accuracy = float(parts[1])
+                    except ValueError:
+                        raise FCProfileError(
+                            "L{0}: precisao invalida em *BUCKLE: {1!r}.".format(i + 1, parts[1])
+                        )
+                i += 1
+                break
+            continue
+
         if key == "CLOAD":
             if current_step is None:
                 raise FCProfileError(
@@ -1698,6 +1783,14 @@ def effective_steps(model: INPModel) -> List[Step]:
             start_time=step.start_time,
             heat_steady=step.heat_steady,
             line=step.line,
+            frequency_n_modes=step.frequency_n_modes,
+            frequency_f_min=step.frequency_f_min,
+            frequency_f_max=step.frequency_f_max,
+            frequency_storage=step.frequency_storage,
+            frequency_line=step.frequency_line,
+            buckle_n_modes=step.buckle_n_modes,
+            buckle_accuracy=step.buckle_accuracy,
+            buckle_line=step.buckle_line,
         )
         if getattr(step, "equation_remove_all", False):
             eq_state = []

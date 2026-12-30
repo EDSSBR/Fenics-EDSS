@@ -535,6 +535,18 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
                 model, step, output_base, debug=debug, solver=solver, rtol=rtol,
                 auto_lu_max_dofs=auto_lu_max_dofs,
             )
+        elif step.analysis_type == "frequency":
+            if ctx is None:
+                ctx = StaticContext(model, debug=debug, stages=[] if mem_profile_enabled() else None)
+            from fc_eigen import run_frequency_step
+            result, extra = run_frequency_step(model, step, output_base, ctx, debug=debug)
+        elif step.analysis_type == "buckle":
+            if ctx is None:
+                ctx = StaticContext(model, debug=debug, stages=[] if mem_profile_enabled() else None)
+            from fc_eigen import run_buckle_step
+            result, extra = run_buckle_step(
+                model, step, output_base, ctx, solver=solver, rtol=rtol, debug=debug
+            )
         else:
             if ctx is None:
                 ctx = StaticContext(model, debug=debug, stages=[] if mem_profile_enabled() else None)
@@ -899,7 +911,7 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
         reactions = extra.get("reactions") or reactions
         solver_info = extra.get("solver_info") or solver_info
         rx = extra.get("reactions") or {}
-        steps_info.append({
+        s_entry = {
             "step": extra.get("step"),
             "analysis": extra.get("analysis"),
             "output_base": extra.get("output_base"),
@@ -913,12 +925,27 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
             "aux_displacements": extra.get("aux_displacements"),
             "aux_reactions": extra.get("aux_reactions"),
             "constraints": extra.get("constraints_summary"),
-        })
+        }
+        for k_opt in (
+            "modes", "frequencies_hz", "buckling_factors", "preload_u_max",
+            "total_mass", "center_of_mass", "participation_factors",
+            "effective_modal_mass", "effective_modal_mass_totals",
+            "total_effective_mass", "mass_fraction",
+        ):
+            if extra.get(k_opt) is not None:
+                s_entry[k_opt] = extra.get(k_opt)
+        steps_info.append(s_entry)
     honored = honored or []
 
     analysis = {s.get("analysis") for s in steps_info}
     if analysis == {"heat"}:
         requested = ["NT"] + [f for r in (rec.requests if rec else []) for f in r.fields if f not in ("NT",)]
+    elif analysis <= {"frequency", "buckle"}:
+        requested = ["U"]
+    elif analysis & {"frequency", "buckle"}:
+        static_h = [f for s in steps_info if s.get("analysis") == "static" for f in (s.get("honored") or [])]
+        honored = sorted(set(static_h) | set(honored))
+        requested = required_output_fields(rec) if rec else ["U", "S", "PRINCIPAL", "VON_MISES"]
     else:
         requested = required_output_fields(rec) if rec else ["U", "S", "PRINCIPAL", "VON_MISES"]
     check_honored_outputs(requested, honored, profile=profile)

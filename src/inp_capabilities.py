@@ -37,7 +37,7 @@ IMPLEMENTED_KEYWORDS = {
     "MATERIAL", "ELASTIC", "DENSITY", "CONDUCTIVITY", "HYPERELASTIC",
     "SOLID SECTION", "BOUNDARY", "CLOAD", "DLOAD", "DSLOAD", "AMPLITUDE",
     "EQUATION", "SPRING", "RIGID BODY", "MPC", "ORIENTATION", "TRANSFORM",
-    "STEP", "STATIC", "HEAT TRANSFER", "END STEP",
+    "STEP", "STATIC", "FREQUENCY", "BUCKLE", "HEAT TRANSFER", "END STEP",
     "NODE FILE", "EL FILE", "NODE PRINT", "EL PRINT", "OUTPUT",
 }
 
@@ -79,12 +79,14 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "MPC": set(),
     "STEP": {"NLGEOM", "INC"},
     "STATIC": {"NLGEOM"},
+    "FREQUENCY": {"STORAGE", "SOLVER"},
+    "BUCKLE": {"SOLVER"},
     "HEAT TRANSFER": {"STEADY STATE"},
     "END STEP": set(),
     "NODE FILE": {"GLOBAL"},
     "EL FILE": {"GLOBAL"},
-    "NODE PRINT": {"NSET", "TOTALS", "GLOBAL"},
-    "EL PRINT": {"ELSET", "GLOBAL"},
+    "NODE PRINT": {"NSET", "TOTALS", "GLOBAL", "FREQUENCY"},
+    "EL PRINT": {"ELSET", "GLOBAL", "FREQUENCY"},
     "OUTPUT": {"FREQUENCY"},
     "EXPANSION": {"ZERO", "TYPE"},
     "PHYSICAL CONSTANTS": {"ABSOLUTE ZERO", "STEFAN BOLTZMANN", "NEWTON GRAVITY"},
@@ -93,6 +95,8 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
 # Campos de saida implementados por tipo de analise (validados antes do solve).
 IMPLEMENTED_OUTPUT_FIELDS = {
     "static": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES"},
+    "frequency": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES"},
+    "buckle": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES"},
     "heat": {"NT"},
 }
 
@@ -103,7 +107,7 @@ NOT_IMPLEMENTED_KEYWORDS = {
     "CYCLIC HARDENING", "RATE DEPENDENT", "MOHR COULOMB", "MOHR COULOMB HARDENING",
     "DAMAGE INITIATION", "DEPVAR", "CHANGE PLASTIC", "CORRELATION LENGTH",
     "INITIAL STRAIN INCREASE", "SPECIFIC GAS CONSTANT", "DAMPING", "MODAL DAMPING",
-    "NLGEOM", "FREQUENCY", "BUCKLE", "DYNAMIC", "MODAL DYNAMIC", "STEADY STATE DYNAMICS",
+    "NLGEOM", "DYNAMIC", "MODAL DYNAMIC", "STEADY STATE DYNAMICS",
     "COMPLEX FREQUENCY", "COUPLED TEMPERATURE-DISPLACEMENT", "UNCOUPLED TEMPERATURE-DISPLACEMENT",
     "THERMAL-ELECTRICAL", "ELECTROMAGNETICS", "ELECTRICAL CONDUCTIVITY", "MAGNETIC PERMEABILITY",
     "CFD", "FLUID CONSTANTS", "FLUID SECTION", "MASS FLOW", "NETWORK MPC", "VALUES AT INFINITY",
@@ -152,6 +156,9 @@ def nlgeom_by_step(model) -> List[bool]:
     flags: List[bool] = []
     for step in model.steps:
         p = getattr(step, "nlgeom_param", None)
+        if step.analysis_type in ("frequency", "buckle"):
+            flags.append(p == "YES")
+            continue
         if p == "YES":
             on = True
         flags.append(on)
@@ -303,8 +310,22 @@ def validate_capabilities(model) -> None:
             elif key in ("NODE PRINT", "NODE FILE") and pname_u == "GLOBAL" and pval_u != "YES":
                 errors.append("L{0}: *{1}, GLOBAL={2} nao implementado (so sistema global GLOBAL=YES).".format(
                     lineno, key, pval.strip()))
+            elif key in ("EL PRINT", "NODE PRINT") and pname_u == "FREQUENCY":
+                try:
+                    fv = int(pval.strip())
+                    if fv < 0:
+                        raise ValueError
+                except ValueError:
+                    errors.append("L{0}: *{1}, FREQUENCY={2} invalido (esperado inteiro >= 0).".format(
+                        lineno, key, pval.strip()))
             elif key == "NODE PRINT" and pname_u == "TOTALS" and pval_u not in ("YES", "NO", "ONLY"):
                 errors.append("L{0}: *NODE PRINT, TOTALS={1} invalido.".format(lineno, pval.strip()))
+            elif key == "FREQUENCY" and pname_u == "STORAGE" and pval_u not in ("YES", "NO"):
+                errors.append("L{0}: *FREQUENCY, STORAGE={1} invalido (use YES ou NO).".format(
+                    lineno, pval.strip()))
+            elif key in ("FREQUENCY", "BUCKLE") and pname_u == "SOLVER":
+                if pval_u == "MATRIXSTORAGE":
+                    errors.append("L{0}: *{1}, SOLVER=MATRIXSTORAGE nao implementado.".format(lineno, key))
 
         if key == "HYPERELASTIC" and not raw_params:
             errors.append("L{0}: *HYPERELASTIC sem forma (o CalculiX usa POLYNOMIAL N=1, Mooney-Rivlin) "
@@ -401,7 +422,7 @@ def validate_capabilities(model) -> None:
             errors.append("Passo {0}: NLGEOM em passo termico nao implementado.".format(n))
 
     kinds = {s.analysis_type for s in model.steps}
-    if len(kinds) > 1:
+    if "heat" in kinds and (kinds - {"heat"}):
         errors.append("Passos mecanicos e termicos no mesmo deck nao implementados (acoplamento).")
     if not model.steps:
         errors.append("O .inp nao tem *STEP (o CalculiX exige ao menos um passo).")
@@ -459,8 +480,8 @@ def validate_capabilities(model) -> None:
                     break
 
     # Validacao dos campos de saida ANTES do solve (D1).
-    if len(kinds) == 1:
-        akind = next(iter(kinds))
+    if kinds and not ("heat" in kinds and (kinds - {"heat"})):
+        akind = "heat" if kinds == {"heat"} else "static"
         allowed_fields = IMPLEMENTED_OUTPUT_FIELDS.get(akind, set())
         kind_label = "termica" if akind == "heat" else "mecanica"
         kind_card = {
@@ -479,6 +500,46 @@ def validate_capabilities(model) -> None:
                             req.line, fld, cname, kind_label, sorted(allowed_fields)
                         )
                     )
+
+    # Validacao da Fase 5: *FREQUENCY e *BUCKLE (D1)
+    for n, (step, is_nl) in enumerate(zip(model.steps, nl), start=1):
+        if step.analysis_type == "frequency":
+            if is_nl:
+                errors.append("L{0}: passo {1}: *FREQUENCY com NLGEOM nao implementado (use analise modal linear).".format(
+                    step.frequency_line or step.line, n))
+            if getattr(model, "hyperelastic", False):
+                errors.append("L{0}: passo {1}: *FREQUENCY com *HYPERELASTIC nao implementado.".format(
+                    step.frequency_line or step.line, n))
+            if step.frequency_n_modes is None or step.frequency_n_modes < 1:
+                errors.append("L{0}: passo {1}: *FREQUENCY exige numero inteiro de modos >= 1 na linha de dados.".format(
+                    step.frequency_line or step.line, n))
+            if step.frequency_f_min is not None and step.frequency_f_min < 0.0:
+                errors.append("L{0}: passo {1}: *FREQUENCY frequencia minima negativa ({2}) invalida.".format(
+                    step.frequency_line or step.line, n, step.frequency_f_min))
+            if step.frequency_f_max is not None and step.frequency_f_max <= 0.0:
+                errors.append("L{0}: passo {1}: *FREQUENCY frequencia maxima ({2}) deve ser > 0.".format(
+                    step.frequency_line or step.line, n, step.frequency_f_max))
+            if (step.frequency_f_min is not None and step.frequency_f_max is not None
+                    and step.frequency_f_min >= step.frequency_f_max):
+                errors.append("L{0}: passo {1}: *FREQUENCY faixa invalida (f_min={2} >= f_max={3}).".format(
+                    step.frequency_line or step.line, n, step.frequency_f_min, step.frequency_f_max))
+            for mat in model.materials.values():
+                if mat.density is not None and mat.density <= 0.0:
+                    errors.append("L{0}: *DENSITY do material {1} deve ser > 0 para *FREQUENCY (valor={2}).".format(
+                        mat.density_line, mat.name, mat.density))
+        elif step.analysis_type == "buckle":
+            if is_nl:
+                errors.append("L{0}: passo {1}: *BUCKLE com NLGEOM nao implementado (flambagem linear).".format(
+                    step.buckle_line or step.line, n))
+            if getattr(model, "hyperelastic", False):
+                errors.append("L{0}: passo {1}: *BUCKLE com *HYPERELASTIC nao implementado.".format(
+                    step.buckle_line or step.line, n))
+            if step.buckle_n_modes is None or step.buckle_n_modes < 1:
+                errors.append("L{0}: passo {1}: *BUCKLE exige numero inteiro de modos >= 1 na linha de dados.".format(
+                    step.buckle_line or step.line, n))
+            if step.buckle_accuracy is not None and step.buckle_accuracy <= 0.0:
+                errors.append("L{0}: passo {1}: *BUCKLE precisao ({2}) deve ser > 0.".format(
+                    step.buckle_line or step.line, n, step.buckle_accuracy))
 
     # Validacao da Fase 2: *EQUATION, *SPRING, *RIGID BODY, *MPC (D1)
     has_nl = any(nl)

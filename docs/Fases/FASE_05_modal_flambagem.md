@@ -1,0 +1,97 @@
+# Fase 5 — Modal e Flambagem (Memorial)
+
+**Data:** 30/12/2026 (America/Sao_Paulo, UTC-3)  
+**Branch:** `fase5`, worktree `/home/valdir/mike-tmp/fenics-f5`, criada a partir de `0be51ed` (Fases 0–3 + exemplos 0009/0010).  
+**Estado:** implementada e validada contra o CalculiX 2.23 (aguardando validação do Luiz; sem merge/push em `dev`).  
+**Plano de referência:** `docs/PLANO_AGILE_CARTAS_CCX.md` v1.0, Fase 5: "Modal e flambagem: `*FREQUENCY`, `*BUCKLE`, `*MASS`".
+
+---
+
+## 1. Resumo
+
+| Carta / Recurso | Situação | Observação |
+|---|---|---|
+| `*FREQUENCY` | **Implementada** | Autovalores com SLEPc 3.25.1 (`GHEP` + `SINVERT` com MUMPS LU). Suporta número de modos, faixa `[f_min, f_max]` em Hz, `STORAGE=YES|NO`, `SOLVER=...`, modos de corpo rígido (shift negativo adaptativo) e multiplicidade. |
+| `*BUCKLE` | **Implementada** | Pré-carga estática linear (`*CLOAD`, `*DLOAD`, `*DSLOAD`, `GRAV`/`CENTRIF`) + matriz geométrica de tensão inicial `K_g`. Resolvido via SLEPc `GHEP` (`(-K_g) phi = (1/lambda) K_0 phi`, `ST=SHIFT`, MUMPS LU, com fallback `GHIEP+SINVERT` se `K_0` for semi-definida). |
+| Elementos sólidos | **6 tipos suportados** | `C3D4`, `C3D8`, `C3D10`, `C3D20`, `C3D20R` e `C3D6`. |
+| Vínculos F2 em modal/flambagem | **Implementados** | `*EQUATION`, `*RIGID BODY` (`REF NODE`/`ROT NODE`) e `*SPRING` (`SPRINGA`/`SPRING1`/`SPRING2`) via eliminação congruente `T^T K T`, `T^T M T`, `T^T (-K_g) T`. |
+| Densidade (D7) | **Implementada** | Ausência de `*DENSITY` em passo `*FREQUENCY` aplica água (`1.0e-9 t/mm³`) com aviso explícito e `density_source="default_agua"` no manifesto. Densidade `<= 0` é recusada. |
+| Saídas modais / flambagem | **Implementadas** | VTU/PVD por modo (`*_mode_001.pvd`...), PVD principal (modo 1), PVD consolidado (`*_modes.pvd`), frequências (Hz), fatores de flambagem, fatores de participação (X, Y, Z, RX, RY, RZ), massa modal efetiva, massa efetiva total e frações no `run_manifest.json`. |
+| `*STEP, PERTURBATION` | **Recusado (D1)** | Análise modal/flambagem pré-tensionada em malha deformada continua recusada com exit 2 antes do solve. |
+| `*COMPLEX FREQUENCY` | **Recusado (D1)** | Previsto para Fase 7; segue recusado com exit 2 antes do solve. |
+| `*MASS` | **Recusado (D1)** | Elemento de massa concentrada (0021 - MASS_mass3, CAX8R) segue recusado com exit 2 antes do solve. |
+| `*FREQUENCY` com `GLOBAL=`, `CYCMPC=`, `ALPHA=`, `SOLVER=MATRIXSTORAGE`, `NLGEOM`, `*HYPERELASTIC` | **Recusados (D1)** | Recusados antes do solve citando linha, carta e parâmetro. |
+
+---
+
+## 2. Implementação
+
+Arquivos criados/alterados na branch `fase5`:
+
+- `src/fc_eigen.py` (novo): núcleo de `*FREQUENCY` (`run_frequency_step`) e `*BUCKLE` (`run_buckle_step`), montagem da matriz de massa consistente, fatores de participação e massa modal efetiva, integração com `fc_constraints.py`, solver SLEPc e escrita de VTU/PVD por modo.
+- `src/inp_parser.py`: leitura de `*FREQUENCY` (número de modos, `f_min`, `f_max`, `STORAGE=YES|NO`) e `*BUCKLE` (número de modos, precisão), com propagação em `effective_steps`.
+- `src/inp_capabilities.py`: habilitação de `FREQUENCY` e `BUCKLE`; parâmetro `FREQUENCY` em `*EL PRINT`/`*NODE PRINT` (necessário para `0032/beam8b.inp` sem alterações); permissão de passos mecânicos mistos (`static` + `frequency` + `buckle`), mantendo recusa de mistura com `heat`; validações estritas D1.
+- `src/fc_body.py`: ativação automática da regra D7 (água `1.0e-9 t/mm³` com aviso) para todos os elementos sólidos quando o deck contém passo `*FREQUENCY`.
+- `src/run_from_inp.py`: despacho de passos `frequency` e `buckle` no laço de passos e registro dos resultados modais/flambagem no `run_manifest.json`.
+- `tests/test_phase5_eigen.py` (novo): 16 testes cobrindo todos os 6 elementos sólidos, `0020`, `0032`, corpo rígido, multiplicidade, faixa de frequência, D7, `*RIGID BODY`, `*DSLOAD` e recusas D1.
+
+### 2.1 Detalhes numéricos alinhados ao CCX 2.23
+
+1. **Quadratura da matriz de massa (`C3D4`):** no CalculiX 2.23 (`e_c3d.f`), o `C3D4` usa `mint3d = 1` (1 ponto no centroide) tanto para rigidez quanto para massa. Usar 4 pontos (grau 2) no `C3D4` introduzia diferença de até 6,6% no 6º modo da viga em balanço; com `quadrature_degree=1` para massa em `C3D4` (e `ctx.dx` nos demais cinco elementos), todos os 6 elementos sólidos coincidem com o CCX na precisão de impressão (`1e-7` a `4,5e-7`).
+2. **Normalização dos modos:** em `*FREQUENCY`, cada autovetor é normalizado para massa generalizada unitária (`phi^T M phi = 1,0`), idêntico ao CCX 2.23; em `*BUCKLE`, para `max(|phi_i|) = 1,0`.
+3. **Formulação SPD em `*BUCKLE`:** em vez de `K_0 phi = lambda (-K_g) phi` (com `-K_g` indefinida), resolve-se `(-K_g) phi = mu K_0 phi` (`mu = 1/lambda`, `GHEP`, `LARGEST_MAGNITUDE`, `ST=SHIFT`, MUMPS LU), aproveitando que `K_0` é simétrica definida positiva — exatamente equivalente ao `arpackbu.c` do CCX. Para malhas subintegradas degeneradas (`C3D20R` 1×1 com modo de ampulheta), há fallback para `GHIEP+SINVERT`.
+4. **Modos de corpo rígido:** shift negativo adaptativo `sigma = -clamp(1e-7 * median(K_ii/M_ii), 1e-2, 1e2)` torna `K - sigma M` estritamente SPD sem exigir vínculos artificiais.
+
+---
+
+## 3. Validação contra o CalculiX 2.23 e soluções analíticas
+
+Referência executada no mesmo ambiente com a imagem `ubuntu-calculix:condaforge-2.23` (D9: tolerância 0,5% em frequência e 1–2% em flambagem na mesma malha; todos os casos abaixo ficaram na precisão de impressão do CCX, `< 0,00005%`, exceto corpo rígido livre-livre com `0,008%`).
+
+### 3.1 Análise modal (`*FREQUENCY`)
+
+| Caso / Exemplo | Elemento / Malha | Modos | Erro rel. máx. vs CCX 2.23 | MAC mín. vs CCX | Observações |
+|---|---|---:|---:|---:|---|
+| `0020 - SPRING_FREQUENCY_spring3` (passo 1 linear + passo 2 modal) | `C3D8` + `SPRINGA` + `*EQUATION` | 1 | `9,0e-09` | — | `63711,559 Hz` vs `63711,56 Hz`; fator part. X `7,899367e-6` e massa ef. `6,240000e-11` idênticos nos 7 dígitos. |
+| Viga balanço `100×10×12` | `C3D8` (10×2×2) | 6 | `4,38e-07` | `1,0000000` | `f1 = 1001,95 Hz` |
+| Viga balanço `100×10×12` | `C3D4` (8×2×2×6) | 6 | `2,19e-07` | `1,0000000` | Massa 1 ponto (`mint3d=1`), idêntico ao CCX. |
+| Viga balanço `100×10×12` | `C3D10` (4×1×1×6) | 6 | `1,09e-07` | `1,0000000` | `f1 = 861,73 Hz` |
+| Viga balanço `100×10×12` | `C3D20` (4×1×1) | 6 | `3,76e-07` | `1,0000000` | `f1 = 857,15 Hz` |
+| Viga balanço `100×10×12` | `C3D20R` (4×2×2) | 6 | `2,58e-07` | `1,0000000` | `f1 = 838,91 Hz` (+0,43% vs Euler-Bernoulli `835,30 Hz`, +1,7% vs Timoshenko `824,5 Hz`). |
+| Viga balanço `100×10×12` | `C3D6` (8×2×2×2) | 6 | `4,54e-07` | `1,0000000` | `f1 = 1088,91 Hz` |
+| Bloco livre-livre `40×10×12` | `C3D8` (4×2×2) | 10 | `8,16e-05` | — | 6 modos de corpo rígido (`< 1 Hz`) + 4 modos elásticos (`35561,9` a `66341,6 Hz`). |
+| Seção quadrada `100×10×10` (multiplicidade 2) | `C3D8` (10×2×2) | 6 | `4,22e-07` | — | Pares repetidos `1000,46 Hz` e `6085,65 Hz`. |
+| Faixa `[2000, 12000] Hz` + `STORAGE=YES` | `C3D8` (10×2×2) | 3 | `6,24e-08` | — | Seleciona exatamente os 3 modos na faixa. |
+| `*FREQUENCY` + `*RIGID BODY` (ponta rígida) | `C3D8` (8×2×2) | 4 | `2,89e-07` | — | `REF NODE` + `ROT NODE` acoplados via `T`. |
+| D7 sem `*DENSITY` (água `1e-9 t/mm³`) | `C3D8` (6×2×2) | 3 | `1,12e-07` | — | Aviso + `density_source="default_agua"` no manifesto. |
+
+### 3.2 Flambagem linear (`*BUCKLE`)
+
+| Caso / Exemplo | Elemento / Malha | Modos | Erro rel. máx. vs CCX 2.23 | Observações |
+|---|---|---:|---:|---|
+| `0032 - BUCKLE_beam8b` (**deck original sem alterações**) | `C3D8` (256 elem.) | 10 | `2,34e-07` | Todos os 10 fatores (`53,53338` a `2992,558`) idênticos ao `beam8b.dat.ref`. |
+| Coluna de Euler `200×10×10` (`P=1000 N`, analítico `10,7949`) | `C3D8` (20×2×2) | 4 | `2,79e-07` | `15,4393` (travamento linear esperado em C3D8). |
+| Coluna de Euler `200×10×10` | `C3D20` (8×1×1) | 4 | `5,27e-08` | `10,9450` (+1,39% vs Euler analítico). |
+| Coluna de Euler `200×10×10` | `C3D20R` (6×2×2) | 4 | `2,46e-07` | `10,84063` (+0,42% vs Euler analítico `10,7949`). |
+| Coluna de Euler `200×10×10` | `C3D10` (8×1×1×6) | 4 | `3,40e-07` | `10,9823` (+1,74% vs Euler analítico). |
+| Coluna de Euler `200×10×10` | `C3D6` (16×2×2×2) | 4 | `3,50e-07` | `13,1234` |
+| Coluna `200×10×10` com `*DSLOAD` (`P=10 MPa`) | `C3D8` (12×2×2) | 4 | `7,78e-08` | `22,89548` vs `22,89548`. |
+
+---
+
+## 4. Suíte de testes e regressão
+
+- **Suíte completa no Docker (`edss/fenicsx:dev`, `-v ...:/app`):** **261 passed, 0 failed** (48,66 s) — 245 testes da base `0be51ed` + 16 testes novos em `tests/test_phase5_eigen.py`.
+- **Regressão exemplos `0001`–`0008`:** todos os 8 exemplos com `status=ok` e resultados idênticos à linha de base.
+- **Regressão das duas rodas (`--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10`):**
+  - `ALWHEEL-STATIC-02.inp`: `u_max = 1.5246356158785555` (diff `0.000e+00`).
+  - `DEMO-RODAGEN-STATIC-02.inp`: `u_max = 0.35310747627628364` (diff `0.000e+00`).
+
+---
+
+## 5. Limitações e pendências
+
+1. **`*MASS`** (elemento de massa concentrada, exemplo `0021 - MASS_mass3` em `CAX8R`): não implementado; segue recusado por D1.
+2. **`0020 - SPRING_FREQUENCY_spring3` original:** o passo 1 do deck original traz `*STEP, NLGEOM` com `SPRINGA` e `*EQUATION`, combinação recusada na Fase 2 (molas/equações com NLGEOM ficam para a Fase 8). Removendo `NLGEOM` do passo 1, os dois passos rodam e o passo 2 (`*FREQUENCY`) bate com `spring3.dat.ref` na precisão de impressão.
+3. **`C3D20R` em malha 1×1 na seção transversal:** devido à integração reduzida 2×2×2, uma única camada de elementos `C3D20R` apresenta modos de ampulheta (também visíveis no próprio CCX em `buckle_c3d20r`). Com malha `>= 2×2` na seção transversal, tanto `*FREQUENCY` quanto `*BUCKLE` batem com o CCX com erro `2,5e-7` e `MAC = 1,0000000`.
+4. **Rebase futuro:** a branch `fase5` partiu de `0be51ed` (Fases 0–3). Quando a Fase 4 (`fase4`) entrar em `dev`, `fase5` deverá ser rebaseada sobre o novo `dev` (atenção à compatibilidade de `StaticContext` com materiais ortotrópicos/anisotrópicos e `*ORIENTATION`/`*TRANSFORM` da F4).
