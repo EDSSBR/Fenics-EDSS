@@ -18,7 +18,7 @@ Preparado pelo Luiz (CAE specialist) no box, em 30/12/2026, a pedido do Valdir (
 - Origem: suíte oficial `ccx_2.23.test.tar.bz2` (sha256 `be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0`). Decks e referências copiados sem alteração; nada foi recalculado.
 - Cada pasta traz o `.inp`, os arquivos que ele lê (`*INCLUDE`, `INPUT=`, `STIFFNESSFILE=`), o `.dat.ref`, o `.frd.ref` quando existe, e um `README.md`.
 - Pastas com mais de 2 MB (2 × 1024² bytes): os arquivos ficam em `exemplos_grandes/NNNN - Nome/`, destinados a `/mnt/MAIN/001_EDSS/ZZ_GOOGLE_ONLY/GIT_HUB/FemEDSS/Fenics-EDSS/NNNN - Nome/`; no repositório fica só o `README.md` com o caminho e os SHA-256.
-- Padrão observado nos exemplos atuais (0001–0008): `.inp` + `exemplo-calculix_2Gb.yaml` + `exemplo-fenics_2Gb.yaml`. Os YAML não foram copiados para os novos exemplos; o Mike pode acrescentá-los se quiser manter o padrão. 0009 e 0010 ainda não têm `.inp`. Os exemplos atuais não têm README nem referência CCX.
+- Padrão observado nos exemplos atuais (0001–0008): `.inp` + `exemplo-calculix_2Gb.yaml` + `exemplo-fenics_2Gb.yaml`. Os YAML não foram copiados para os novos exemplos; o Mike pode acrescentá-los se quiser manter o padrão. 0009 e 0010 têm decks C3D8 preparados pelo Luiz (ver abaixo). Os exemplos atuais não têm README nem referência CCX.
 - **D7** (Mike): `*DENSITY` está sendo implementado; deck sem a carta usa a densidade da água, 1,0e-9 t/mm³, com aviso.
 - **D8** (Mike): sempre mm–N–t; converte quando a unidade é explícita e recusa quando é ambígua. Nenhum deck escolhido traz indicação explícita de unidades; alguns têm valores incompatíveis com mm–N–t (ver coluna observação).
 
@@ -27,6 +27,21 @@ Preparado pelo Luiz (CAE specialist) no box, em 30/12/2026, a pedido do Valdir (
 - Exemplos novos: **77** (0011 a 0087).
 - Grandes (> 2 MB): **1** — 0081 - CRACK_PROPAGATION_crackIIcumhcf2.
 - Correção de contagem: a matriz anterior falava em 110 cartas estruturais e 33 fora do escopo, mas a lista fora do escopo somava 23. Pelas 143 cartas do manual CCX 2.23, são **120 estruturais** e **23 fora do escopo**.
+
+## Exemplos-base 0009 e 0010
+
+| Exemplo | Deck | Comparação com a solução analítica | max\|U\| Fenics-EDSS (mm) | max\|U\| CCX 2.23 (mm) | Diferença |
+|---|---|---|---:|---:|---:|
+| [0009 - Beam_simple_supported](../examples/0009%20-%20Beam_simple_supported/DESCRICAO.md) | [beam_simple_supported.inp](../examples/0009%20-%20Beam_simple_supported/beam_simple_supported.inp), 320 C3D8 | Timoshenko: flecha analítica de 0,76262 mm; CCX 2.23 com uz médio de −0,74116 mm no meio do vão (−2,8%). | 7,545557e-01 | 7,524178e-01 | 0,284% |
+| [0010 - Plata_with_hole](../examples/0010%20-%20Plata_with_hole/DESCRICAO.md) | plate_with_hole.inp, 1536 C3D8, [fora do repositório](../examples/0010%20-%20Plata_with_hole/README.md) | Heywood: Kt líquido de 2,512; σxx analítica de 314,0 MPa; CCX 2.23 com 317,9 MPa na borda do furo (+1,2%). | 9,985122e-02 | 9,985122e-02 | 0,0000014% |
+
+As duas diferenças contra a solução analítica estão dentro dos 5% da D9. Os dois decks trazem referências CCX 2.23 (.dat.ref e .frd.ref). O 0010, com 2.796.362 bytes, fica em `/mnt/MAIN/001_EDSS/ZZ_GOOGLE_ONLY/GIT_HUB/FemEDSS/Fenics-EDSS/0010 - Plata_with_hole/`.
+
+**Pendência:** os dois decks originais são recusados pelo Fenics-EDSS com código de saída 2, porque o comentário de unidades (linha 9 no 0009 e linha 10 no 0010) junta a declaração e a descrição do material: `** Unidades: mm - N - t - s (tensao em MPa). Aco: ...`. Os valores do Fenics-EDSS acima foram obtidos em cópias temporárias nas quais somente esse comentário foi separado em `** Unidades: mm, N, MPa, t, s` e uma linha de descrição do material. Os arquivos do Luiz foram preservados sem alteração.
+
+No 0009, a diferença entre os dois solvers está nos deslocamentos ux e uy; uz coincide (diferença nodal máxima de 5,0e-8 mm). Os apoios desse deck não impedem a rotação de corpo rígido em torno do eixo z.
+
+Os PNGs de condições de contorno foram refeitos pelo Luiz para corrigir a direção das setas de pressão negativa em 0002, 0009, 0010, 0014, 0015, 0044, 0048, 0053, 0055, 0062, 0066, 0070 e 0085.
 
 ## Exemplos novos
 

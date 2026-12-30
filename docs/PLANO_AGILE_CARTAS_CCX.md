@@ -190,3 +190,18 @@ As diferenças ficam na precisão de impressão do `.frd` (6 dígitos) e do `.da
 ## 10. Referências congeladas
 
 Proposta, **ainda a executar**: criar `refs/MANIFEST.json` com o SHA-256 dos decks de entrada e dos resultados de referência do CCX 2.23 (`.dat.ref` e `.frd.ref`) e marcar esse estado com a tag `refs-congeladas-2026-12`. O manifesto e a tag ainda não existem. O exemplo grande 0081 (`CRACK_PROPAGATION_crackIIcumhcf2`) fica fora do repositório, em `/mnt/MAIN/001_EDSS/ZZ_GOOGLE_ONLY/GIT_HUB/FemEDSS/Fenics-EDSS/0081 - CRACK_PROPAGATION_crackIIcumhcf2/`.
+
+## 11. Exemplos-base 0009 e 0010 (Luiz, 30/12/2026)
+
+| Exemplo | Deck | Comparação com a solução analítica | max\|U\| Fenics-EDSS (mm) | max\|U\| CCX 2.23 (mm) | Diferença |
+|---|---|---|---:|---:|---:|
+| [0009 - Beam_simple_supported](../examples/0009%20-%20Beam_simple_supported/DESCRICAO.md) | [beam_simple_supported.inp](../examples/0009%20-%20Beam_simple_supported/beam_simple_supported.inp), 320 C3D8 | Timoshenko: flecha analítica de 0,76262 mm; CCX 2.23 com uz médio de −0,74116 mm no meio do vão (−2,8%). | 7,545557e-01 | 7,524178e-01 | 0,284% |
+| [0010 - Plata_with_hole](../examples/0010%20-%20Plata_with_hole/DESCRICAO.md) | plate_with_hole.inp, 1536 C3D8, [fora do repositório](../examples/0010%20-%20Plata_with_hole/README.md) | Heywood: Kt líquido de 2,512; σxx analítica de 314,0 MPa; CCX 2.23 com 317,9 MPa na borda do furo (+1,2%). | 9,985122e-02 | 9,985122e-02 | 0,0000014% |
+
+As duas diferenças contra a solução analítica estão dentro dos 5% da D9. Os dois decks trazem referências CCX 2.23 (.dat.ref e .frd.ref). O 0010, com 2.796.362 bytes, fica em `/mnt/MAIN/001_EDSS/ZZ_GOOGLE_ONLY/GIT_HUB/FemEDSS/Fenics-EDSS/0010 - Plata_with_hole/`.
+
+**Pendência:** os dois decks originais são recusados pelo Fenics-EDSS com código de saída 2, porque o comentário de unidades (linha 9 no 0009 e linha 10 no 0010) junta a declaração e a descrição do material: `** Unidades: mm - N - t - s (tensao em MPa). Aco: ...`. Os valores do Fenics-EDSS acima foram obtidos em cópias temporárias nas quais somente esse comentário foi separado em `** Unidades: mm, N, MPa, t, s` e uma linha de descrição do material. Os arquivos do Luiz foram preservados sem alteração.
+
+No 0009, a diferença entre os dois solvers está nos deslocamentos ux e uy; uz coincide (diferença nodal máxima de 5,0e-8 mm). Os apoios desse deck não impedem a rotação de corpo rígido em torno do eixo z.
+
+Os PNGs de condições de contorno foram refeitos pelo Luiz para corrigir a direção das setas de pressão negativa em 0002, 0009, 0010, 0014, 0015, 0044, 0048, 0053, 0055, 0062, 0066, 0070 e 0085.
