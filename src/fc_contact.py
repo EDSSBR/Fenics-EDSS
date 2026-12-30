@@ -845,6 +845,10 @@ def run_contact_static_step(
         clearance_map[(cl_spec.slave_surface.upper(), cl_spec.master_surface.upper())] = float(cl_spec.value)
 
     pair_data = []
+    # CCX 2.23 (contactpairs.f): SMALL SLIDING congela os elementos de contato dentro do
+    # incremento; o conjunto ativo e determinado no inicio de cada incremento.
+    freeze_small = any(bool(getattr(cp, "small_sliding", False)) for cp in model.contact_pairs)
+    frozen_active: Optional[List[bool]] = None
     for cp in model.contact_pairs:
         inter = interactions_up[cp.interaction.upper()]
         beh = inter.behavior
@@ -953,6 +957,13 @@ def run_contact_static_step(
         )
         return T_mat, u0_vec, ind_dofs, dirichlet, solid_constrained_rows
 
+    def _gaps(u_vec: np.ndarray) -> List[float]:
+        hs = []
+        for pd in pair_data:
+            for se in pd["slaves"]:
+                hs.append(-(se["g0"] + float(np.dot(se["w_vals"], u_vec[se["w_dofs"]]))))
+        return hs
+
     def _assemble_contact(u_vec: np.ndarray, touch_active: bool = False):
         f_c = np.zeros(n_ext, dtype=np.float64)
         rows_k: List[int] = []
@@ -965,6 +976,7 @@ def run_contact_static_step(
         max_h = 0.0
         n_active = 0
 
+        k_sl = 0
         for pd in pair_data:
             beh = pd["behavior"]
             pname = f"{pd['pair'].slave_surface}->{pd['pair'].master_surface}"
@@ -974,7 +986,12 @@ def run_contact_static_step(
                 g = se["g0"] + float(np.dot(wv, u_vec[wd]))
                 h = -g
                 p, dp_dh = eval_pressure_overclosure(beh, h)
-                if touch_active and beh.pressure_overclosure.upper() == "LINEAR" and h >= -1e-12 and dp_dh == 0.0:
+                if frozen_active is not None and not frozen_active[k_sl]:
+                    # SMALL SLIDING: no inativo no inicio do incremento nao gera contato neste incremento.
+                    p, dp_dh = 0.0, 0.0
+                k_sl += 1
+                frozen_off = frozen_active is not None and not frozen_active[k_sl - 1]
+                if touch_active and not frozen_off and beh.pressure_overclosure.upper() == "LINEAR" and h >= -1e-12 and dp_dh == 0.0:
                     dp_dh = float(beh.values[0])
                 is_act = (p > 0.0 or dp_dh > 0.0)
                 active_sig.append(h > 0.0)
@@ -1049,17 +1066,22 @@ def run_contact_static_step(
         converged = False
         prev_sig = None
         newton_iters = 0
+        if freeze_small:
+            # Conjunto ativo congelado: nos escravos com penetracao h > 0 no estado convergido
+            # do incremento anterior (inicio deste incremento), como no CCX.
+            frozen_active = [hh > 0.0 for hh in _gaps(u_cur)]
         for it in range(1, 51):
             newton_iters = it
             f_c, K_c, sig, node_recs, n_act, tot_fn, max_p, max_h = _assemble_contact(u_trial, touch_active=(it == 1))
             r_ext = f_ext - (K_ext @ u_trial) - f_c
             r_red = T_mat.T @ r_ext
             r_norm = float(np.linalg.norm(r_red))
-            if r_norm <= tol_res and (prev_sig is None or sig == prev_sig or it > 1):
-                # Verifica uma segunda vez se o conjunto ativo nao mudou
-                if prev_sig == sig or it == 1 and r_norm <= tol_res:
-                    converged = True
-                    break
+            # Residuo em equilibrio com o conjunto ativo avaliado neste proprio u_trial:
+            # o estado e consistente por construcao. Exigir sig == prev_sig fazia o Newton
+            # oscilar quando h ~ 0 (nos apenas se tocando, h = +/-0 por arredondamento).
+            if r_norm <= tol_res:
+                converged = True
+                break
 
             K_red = (T_mat.T @ (K_ext + K_c) @ T_mat).tocsr()
             du_ind, s_info = _solve_reduced_petsc(K_red, r_red, solver_used, rtol, debug=0)
@@ -1087,7 +1109,7 @@ def run_contact_static_step(
             u_trial = best_u
             prev_sig = sig
 
-            if r_n <= tol_res and sig_n == sig:
+            if r_n <= tol_res:
                 f_c, K_c, sig, node_recs, n_act, tot_fn, max_p, max_h = _assemble_contact(u_trial)
                 converged = True
                 break

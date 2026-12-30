@@ -531,3 +531,38 @@ def test_linear_without_k_uses_ccx_default_50E(tmp_path):
     c = json.loads((out / "nok_1_contact.json").read_text())
     # Dois blocos em serie: 1/k_total = 2/E + 1/K, K = 50*E = 5e5; F = 100 -> delta_total
     assert abs(c["increments"][-1]["total_contact_force"] - 100.0) < 1e-6
+
+
+def test_small_sliding_freezes_active_set_like_ccx(tmp_path):
+    """SMALL SLIDING: conjunto ativo congelado no incremento (CCX 2.23, contactpairs.f).
+    Contato plano com folga geometrica 0.005 e *STATIC, DIRECT 0.25, 1.0:
+    CCX 2.23 RF total Fz = [0, 23.80952, 47.61905, 71.42857]."""
+    deck = _two_blocks_contact_deck(gap=0.005, disp_bc=True).replace(
+        "TYPE=NODE TO SURFACE", "TYPE=NODE TO SURFACE, SMALL SLIDING")
+    p = tmp_path / "flatss.inp"
+    p.write_text(deck)
+    out = tmp_path / "cli_flatss"
+    _assert_cli_ok(_run_cli(p, out), out, "flatss_1")
+    c = json.loads((out / "flatss_1_contact.json").read_text())
+    assert c["n_increments"] == 4
+    for inc, ref in zip(c["increments"], [0.0, 23.809524, 47.619048, 71.428571]):
+        assert abs(inc["total_contact_force"] - ref) < 1e-4
+
+
+def test_small_sliding_delayed_activation(tmp_path):
+    """SMALL SLIDING: no que estava aberto no inicio do incremento nao gera contato nesse
+    incremento, mesmo que penetre durante ele (ativacao so no incremento seguinte)."""
+    deck = _two_blocks_contact_deck(gap=0.005, disp_bc=True).replace(
+        "TYPE=NODE TO SURFACE", "TYPE=NODE TO SURFACE, SMALL SLIDING").replace(
+        "*STATIC, DIRECT\n0.25, 1.0", "*STATIC, DIRECT\n0.5, 1.0")
+    assert "0.5, 1.0" in deck
+    p = tmp_path / "flatss2.inp"
+    p.write_text(deck)
+    _, extra = _solve_contact(p, tmp_path / "out_flatss2")
+    incs = extra["contact"]["increments"]
+    assert len(incs) == 2
+    # CCX 2.23 com SMALL SLIDING: inc 1 (t=0.5) RF Fz = 0 (no aberto no inicio do incremento,
+    # penetra durante ele sem contato); inc 2 = 71.42857. Sem SMALL SLIDING: 23.80952 e 71.42857.
+    assert incs[0]["total_contact_force"] == 0.0
+    assert incs[0]["n_active"] == 0
+    assert abs(incs[1]["total_contact_force"] - 71.428571) < 1e-4
