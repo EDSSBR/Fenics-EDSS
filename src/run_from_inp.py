@@ -260,6 +260,13 @@ class StaticContext:
         self.epsilon = epsilon
         self.sigma = sigma
 
+        def sigma_from_strain(eps):
+            return lmbda * ufl.tr(eps) * ufl.Identity(3) + 2.0 * mu * eps
+
+        self.sigma_from_strain = sigma_from_strain
+        self.is_aniso = False
+        self.mats_by_eid = mats
+
         # Fase 4: materiais ortotropicos/anisotropicos e *ORIENTATION.
         from fc_materials import material_tensor_local, rotate_tensor, rect_axes, cyl_axes
         sec_or = {k.upper(): v.upper() for k, v in getattr(model, "section_orientations", {}).items()}
@@ -333,6 +340,12 @@ class StaticContext:
                                        for j in range(3)] for i in range(3)])
             self.sigma = sigma_aniso
             sigma = sigma_aniso
+            self.is_aniso = True
+
+            def sigma_from_strain_aniso(eps):
+                return ufl.as_tensor([[sum(C_at(i, j, k, l) * eps[k, l] for k in range(3) for l in range(3))
+                                       for j in range(3)] for i in range(3)])
+            self.sigma_from_strain = sigma_from_strain_aniso
         u = ufl.TrialFunction(self.V)
         self.v = ufl.TestFunction(self.V)
         self.dx = element_dx(domain, self.etype)
@@ -359,7 +372,12 @@ def run_linear_static_step(model, step, output_base: str, debug: int = 0, profil
     solver_used, auto_info = resolve_solver_choice(solver, ctx.ndofs, auto_lu_max_dofs)
 
     from fc_constraints import has_linear_constraints, solve_static_with_constraints
+    ctx.thermal = None
     if has_linear_constraints(model, step):
+        if getattr(step, "temperatures", None):
+            from inp_capabilities import InpNotImplementedError
+            raise InpNotImplementedError(
+                "*TEMPERATURE em passo estatico com *EQUATION/*SPRING/*RIGID BODY nao implementado (Fase 6).")
         return solve_static_with_constraints(
             ctx, model, step, solver_used=solver_used, rtol=rtol, debug=debug,
             output_base=output_base, stages=stages, t0=t0,
@@ -403,7 +421,19 @@ def run_linear_static_step(model, step, output_base: str, debug: int = 0, profil
         applied["pressure"] = p_applied
         log_fc_stage("apply_dloads", t0, stages)
 
+    # Vetor externo mecanico (sem a carga termica equivalente): usado nas reacoes,
+    # como o CCX, em que RF = integral sigma_total : eps(v) nos DOFs prescritos.
     f_ext = b.copy()
+
+    # Fase 6: deformacao termica (*TEMPERATURE + *EXPANSION): f_th = int sigma(eps_th) : eps(v) dx
+    from fc_thermal import prepare_static_thermal
+    prepare_static_thermal(ctx, model, step)
+    if ctx.thermal is not None and ctx.thermal.get("sigma_th") is not None:
+        b_th = assemble_vector(fem.form(
+            ufl.inner(ctx.thermal["sigma_th"], ctx.epsilon(ctx.v)) * ctx.dx))
+        b.axpy(1.0, b_th)
+        b_th.destroy()
+        log_fc_stage("apply_thermal_strain", t0, stages)
 
     apply_lifting(b, [ctx.a_form], [bcs])
     b.ghostUpdate(addv=PETSc.InsertMode.ADD, mode=PETSc.ScatterMode.REVERSE)
@@ -525,17 +555,20 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
     dyn_state = {}
     results = []
     ctx = None
+    prev_temp_by_nid = None
     for i, step in enumerate(steps):
         step_num = i + 1
         output_base = step_output_base(output_dir, inp_path, step_num)
         if debug:
             print(f"\n=== Step {step_num} ===")
         if step.analysis_type == "heat":
-            from run_thermal import run_heat_steady
-            result, extra = run_heat_steady(
+            # Fase 6: conducao permanente (CFLUX/DFLUX/FILM, k(T)) e transiente.
+            from fc_thermal import run_heat_step
+            result, extra = run_heat_step(
                 model, step, output_base, debug=debug, solver=solver, rtol=rtol,
-                auto_lu_max_dofs=auto_lu_max_dofs,
+                auto_lu_max_dofs=auto_lu_max_dofs, prev_temp_by_nid=prev_temp_by_nid,
             )
+            prev_temp_by_nid = extra.get("temp_by_nid")
         elif step.analysis_type in ("dynamic", "modal dynamic", "steady state dynamics"):
             if ctx is None:
                 ctx = StaticContext(model, debug=debug, stages=[] if mem_profile_enabled() else None)
@@ -672,6 +705,12 @@ def _write_fc_linear_fields(domain, uh, v, sigma, epsilon, f_ext, a_form, model,
     uh.name = "displacement"
     strain_ufl = epsilon(uh)
     cauchy_ufl = sigma(uh)
+    _th = getattr(ctx, "thermal", None) if ctx is not None else None
+    if _th is not None and _th.get("sigma_th") is not None:
+        # Fase 6: tensao = C : (eps(u) - eps_th)
+        cauchy_ufl = cauchy_ufl - _th["sigma_th"]
+        sigma_mech = sigma
+        sigma = lambda w: sigma_mech(w) - _th["sigma_th"]
     if ctx is None or ctx.etype == "C3D4":
         # C3D4 P1: tensao constante na celula; interpolacao DG0 exata.
         cauchy_f = interpolate_cell_tensor(domain, cauchy_ufl, "cauchy_stress")
@@ -997,7 +1036,7 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
     honored = honored or []
 
     analysis = {s.get("analysis") for s in steps_info}
-    if analysis == {"heat"}:
+    if analysis and analysis <= {"heat", "heat_transient"}:
         requested = ["NT"] + [f for r in (rec.requests if rec else []) for f in r.fields if f not in ("NT",)]
     elif analysis <= {"frequency", "buckle", "dynamic", "modal dynamic", "steady state dynamics"}:
         # Fase 7: historico de U e V no CSV; VTU com o deslocamento final.

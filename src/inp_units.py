@@ -29,9 +29,13 @@ TARGET = "mm-N-t-s"
 # 1 m/s^2 = 1000 mm/s^2; condutividade 1 W/(m K) = 1 t mm/(s^3 K).
 FACTORS: Dict[str, Dict[str, float]] = {
     "mm-N-t-s": {"length": 1.0, "force": 1.0, "stress": 1.0, "density": 1.0,
-                 "accel": 1.0, "conductivity": 1.0},
+                 "accel": 1.0, "conductivity": 1.0, "specific_heat": 1.0,
+                 "power": 1.0, "heat_flux": 1.0, "body_heat_flux": 1.0,
+                 "film_coeff": 1.0, "stefan_boltzmann": 1.0},
     "m-N-kg-s": {"length": 1000.0, "force": 1.0, "stress": 1.0e-6, "density": 1.0e-12,
-                 "accel": 1000.0, "conductivity": 1.0},
+                 "accel": 1000.0, "conductivity": 1.0, "specific_heat": 1.0e6,
+                 "power": 1000.0, "heat_flux": 1.0e-3, "body_heat_flux": 1.0e-6,
+                 "film_coeff": 1.0e-3, "stefan_boltzmann": 1.0e-3},
 }
 
 _LEN = {"mm": "mm", "millimeter": "mm", "millimeters": "mm", "milimetro": "mm", "milimetros": "mm",
@@ -246,8 +250,27 @@ def convert_model(model, system: str) -> None:
             mat.lmbda = mat.hyper_d1
         if getattr(mat, "density", None) is not None:
             mat.density *= R
+        if getattr(mat, "density_table", None):
+            mat.density_table = [(t, v * R) for t, v in mat.density_table]
         if getattr(mat, "k", None):
             mat.k *= f["conductivity"]
+        if getattr(mat, "conductivity_table", None):
+            mat.conductivity_table = [(t, v * f["conductivity"]) for t, v in mat.conductivity_table]
+        if getattr(mat, "specific_heat", None) is not None:
+            mat.specific_heat *= f["specific_heat"]
+        if getattr(mat, "specific_heat_table", None):
+            mat.specific_heat_table = [(t, v * f["specific_heat"]) for t, v in mat.specific_heat_table]
+        if getattr(mat, "elastic_table", None):
+            kind = getattr(mat, "elastic_type", "ISO")
+            new_et = []
+            for t, c in mat.elastic_table:
+                if kind == "ENGINEERING CONSTANTS":
+                    new_et.append((t, [v * S for v in c[:3]] + list(c[3:6]) + [v * S for v in c[6:9]]))
+                elif kind in ("ISO", "ISOTROPIC"):
+                    new_et.append((t, [c[0] * S] + list(c[1:])))
+                else:
+                    new_et.append((t, [v * S for v in c]))
+            mat.elastic_table = new_et
     seen = set()
     bcs = list(model.initial_boundary) + [b for st in model.steps for b in st.boundary] + list(model.boundary)
     for bc in bcs:
@@ -268,6 +291,15 @@ def convert_model(model, system: str) -> None:
                 bl.magnitude *= A
             elif bl.kind == "CENTRIF":
                 bl.point = tuple(p * L for p in bl.point)
+        for cf in getattr(st, "cfluxes", []):
+            cf.value *= f["power"]
+        for df in getattr(st, "dfluxes", []):
+            df.value *= (f["body_heat_flux"] if df.label.upper() == "BF" else f["heat_flux"])
+        for fm in getattr(st, "films", []):
+            fm.h *= f["film_coeff"]
+    phys = getattr(model, "physical_constants", None)
+    if phys and "stefan_boltzmann" in phys:
+        phys["stefan_boltzmann"] *= f["stefan_boltzmann"]
 
 
 def warning_text(system: str) -> str:

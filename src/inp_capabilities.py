@@ -40,6 +40,8 @@ IMPLEMENTED_KEYWORDS = {
     "STEP", "STATIC", "FREQUENCY", "BUCKLE", "HEAT TRANSFER", "END STEP",
     "DYNAMIC", "MODAL DYNAMIC", "STEADY STATE DYNAMICS", "DAMPING", "MODAL DAMPING",
     "INITIAL CONDITIONS",
+    "SPECIFIC HEAT", "EXPANSION", "PHYSICAL CONSTANTS", "INITIAL CONDITIONS",
+    "CFLUX", "DFLUX", "FILM", "TEMPERATURE",
     "NODE FILE", "EL FILE", "NODE PRINT", "EL PRINT", "OUTPUT",
 }
 
@@ -48,8 +50,8 @@ IMPLEMENTED_KEYWORDS = {
 # - PHYSICAL CONSTANTS: somente sem radiacao/conveccao/fluido (nao entra na
 #   estatica linear/NLGEOM nem na conducao estacionaria pura).
 IGNORED_KEYWORDS = {
-    "PHYSICAL CONSTANTS": "constantes fisicas nao entram em estatica mecanica nem em conducao estacionaria pura",
-    "EXPANSION": "sem fisica termica no deck, a dilatacao nao entra na formulacao",
+    # Fase 6: *EXPANSION e *PHYSICAL CONSTANTS sao lidos; *EXPANSION entra na
+    # estatica com *TEMPERATURE. *RADIATE continua recusado.
 }
 
 # Lista estrita de parametros permitidos por carta (D1). Qualquer parametro fora
@@ -89,7 +91,13 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "DAMPING": {"ALPHA", "BETA"},
     "MODAL DAMPING": {"RAYLEIGH", "MODAL"},
     "INITIAL CONDITIONS": {"TYPE"},
-    "HEAT TRANSFER": {"STEADY STATE"},
+    "HEAT TRANSFER": {"STEADY STATE", "DIRECT"},
+    "SPECIFIC HEAT": set(),
+    "INITIAL CONDITIONS": {"TYPE"},
+    "CFLUX": {"OP", "AMPLITUDE"},
+    "DFLUX": {"OP", "AMPLITUDE"},
+    "FILM": {"OP", "AMPLITUDE", "FILM AMPLITUDE"},
+    "TEMPERATURE": {"OP", "AMPLITUDE"},
     "END STEP": set(),
     "NODE FILE": {"GLOBAL"},
     "EL FILE": {"GLOBAL", "NSET"},
@@ -105,7 +113,7 @@ IMPLEMENTED_OUTPUT_FIELDS = {
     "static": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES"},
     "frequency": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES"},
     "buckle": {"U", "S", "E", "RF", "PRINCIPAL", "VON_MISES"},
-    "heat": {"NT"},
+    "heat": {"NT", "HFL", "RFL"},
     "dynamic": {"U", "V", "S", "E", "RF", "PRINCIPAL", "VON_MISES", "ENER"},
 }
 
@@ -130,8 +138,8 @@ NOT_IMPLEMENTED_KEYWORDS = {
     "NODE OUTPUT", "ELEMENT OUTPUT",
     "COUPLING", "DISTRIBUTING", "DISTRIBUTING COUPLING",
     "KINEMATIC", "CYCLIC SYMMETRY MODEL", "SELECT CYCLIC SYMMETRY MODES",
-    "TEMPERATURE", "CFLUX", "DFLUX", "FILM", "RADIATE",
-    "VIEWFACTOR", "SPECIFIC HEAT", "BASE MOTION",
+    "RADIATE",
+    "VIEWFACTOR", "BASE MOTION",
     "NORMAL", "NODAL THICKNESS",
     "REFINE MESH", "USE REFINED MESH", "INITIAL MESH",
     "SHELL SECTION", "BEAM SECTION", "MEMBRANE SECTION", "DASHPOT",
@@ -201,6 +209,14 @@ def parse_restrictions(raw: Optional[str]) -> Dict:
             raise ValueError("restrictions.blocked_keywords deve ser lista de cartoes (ex.: ['DLOAD'])")
         out["blocked_keywords"] = [normalize_keyword("*" + x.lstrip("*")) for x in bk]
     return out
+
+
+def _param_val(header: str, name: str):
+    for p in keyword_params(header):
+        k, eq, v = p.partition("=")
+        if " ".join(k.strip().upper().split()) == name:
+            return v.strip() if eq else ""
+    return None
 
 
 def _has_param(header: str, name: str) -> bool:
@@ -276,7 +292,7 @@ def validate_capabilities(model) -> None:
             elif key == "CONDUCTIVITY" and pname_u == "TYPE" and pval_u not in ("ISO", "ISOTROPIC"):
                 errors.append("L{0}: *CONDUCTIVITY, TYPE={1} nao implementado (so isotropica).".format(
                     lineno, pval.strip()))
-            elif key == "EXPANSION" and pname_u == "TYPE" and pval_u not in ("ISO", "ISOTROPIC"):
+            elif key == "EXPANSION" and pname_u == "TYPE" and pval_u not in ("ISO", "ISOTROPIC", "ORTHO", "ORTHOTROPIC", "ANISO", "ANISOTROPIC"):
                 errors.append("L{0}: *EXPANSION, TYPE={1} nao implementado.".format(lineno, pval.strip()))
             elif key in ("BOUNDARY", "CLOAD", "DLOAD", "DSLOAD"):
                 if pname_u == "OP" and pval_u not in ("NEW", "MOD"):
@@ -339,20 +355,17 @@ def validate_capabilities(model) -> None:
         if key == "HYPERELASTIC" and not raw_params:
             errors.append("L{0}: *HYPERELASTIC sem forma (o CalculiX usa POLYNOMIAL N=1, Mooney-Rivlin) "
                           "nao implementado; so NEO HOOKE. Cartao: {1}".format(lineno, header.strip()))
-        if key == "HEAT TRANSFER" and not _has_param(header, "STEADY STATE"):
-            errors.append(
-                "L{0}: *HEAT TRANSFER transiente nao implementado (use STEADY STATE). Cartao: {1}".format(
-                    lineno, header.strip()))
-
-    if "EXPANSION" in keys_seen and any(
-        k in ("TEMPERATURE", "INITIAL CONDITIONS", "HEAT TRANSFER", "DFLUX", "CFLUX",
-              "FILM", "RADIATE", "UNCOUPLED TEMPERATURE-DISPLACEMENT", "COUPLED TEMPERATURE-DISPLACEMENT")
-        for k in keys_seen
-    ):
-        errors.append("*EXPANSION com fisica termica no mesmo deck: acoplamento termo-mecanico nao implementado.")
+        if key == "HEAT TRANSFER" and not _has_param(header, "STEADY STATE") and not _has_param(header, "DIRECT"):
+            errors.append("L{0}: *HEAT TRANSFER transiente sem DIRECT nao implementado (o CCX ajusta o incremento "
+                          "automaticamente); use DIRECT com incremento fixo. Cartao: {1}".format(lineno, header.strip()))
+        if key == "INITIAL CONDITIONS":
+            ic_t = " ".join((_param_val(header, "TYPE") or "").upper().split())
+            if ic_t != "TEMPERATURE":
+                errors.append("L{0}: *INITIAL CONDITIONS, TYPE={1} nao implementado (so TYPE=TEMPERATURE). Cartao: {2}".format(
+                    lineno, ic_t or "(ausente)", header.strip()))
 
     if "PHYSICAL CONSTANTS" in keys_seen and any(
-        k in ("RADIATE", "FILM", "VIEWFACTOR", "CFD", "FLUID SECTION", "FLUID CONSTANTS")
+        k in ("RADIATE", "VIEWFACTOR", "CFD", "FLUID SECTION", "FLUID CONSTANTS")
         for k in keys_seen
     ):
         errors.append("*PHYSICAL CONSTANTS em analise que depende de constantes fisicas nao implementado.")
@@ -378,10 +391,10 @@ def validate_capabilities(model) -> None:
             # Fase 4: sem campo de temperatura (*TEMPERATURE / *INITIAL CONDITIONS), o CCX 2.23
             # usa as constantes da primeira temperatura da tabela (medido em 30/12/2026).
             # Com campo de temperatura, a interpolacao fica para a Fase 6.
-            if _deck_has_temperature_field(model):
-                errors.append("L{0}: *ELASTIC do material {1} dependente de temperatura com campo de temperatura "
+            if _deck_has_temperature_field(model) and getattr(mat, "elastic_type", "ISO") not in ("ISO", "ISOTROPIC"):
+                errors.append("L{0}: *ELASTIC, TYPE={1} do material {2} dependente de temperatura com campo de temperatura "
                               "(*TEMPERATURE/*INITIAL CONDITIONS) nao implementado (Fase 6).".format(
-                                  mat.elastic_line, mat.name))
+                                  getattr(mat, "elastic_type", ""), mat.elastic_line, mat.name))
             else:
                 model.phase4_warnings = getattr(model, "phase4_warnings", [])
                 w = ("AVISO: *ELASTIC do material {0} (L{1}) dependente de temperatura, sem *TEMPERATURE/"
@@ -487,6 +500,31 @@ def validate_capabilities(model) -> None:
                         "tetraedros aceitam somente P1..P4.".format(n, dl.face, eid, et)
                     )
                     break
+
+    # Fase 6: coerencia das cartas termicas com o tipo de passo (D1).
+    for n, step in enumerate(model.steps, start=1):
+        is_heat = step.analysis_type == "heat"
+        for attr, card in (("cfluxes", "CFLUX"), ("dfluxes", "DFLUX"), ("films", "FILM")):
+            for item in getattr(step, attr, []) or []:
+                if not is_heat:
+                    errors.append("L{0}: *{1} em passo que nao e *HEAT TRANSFER nao implementado.".format(
+                        getattr(item, "line", 0), card))
+        for item in getattr(step, "temperatures", []) or []:
+            if is_heat:
+                errors.append("L{0}: *TEMPERATURE em passo *HEAT TRANSFER nao implementado (use *BOUNDARY no dof 11).".format(
+                    getattr(item, "line", 0)))
+        if is_heat and not step.heat_steady:
+            for bc in step.boundary:
+                if getattr(bc, "amplitude", None):
+                    errors.append("Passo {0}: *BOUNDARY com AMPLITUDE em *HEAT TRANSFER transiente nao implementado.".format(n))
+    if any(st.analysis_type == "heat" and not st.heat_steady for st in model.steps):
+        for mat in model.materials.values():
+            if getattr(mat, "specific_heat", None) is None or float(mat.specific_heat) <= 0.0:
+                errors.append("L{0}: material {1} sem *SPECIFIC HEAT valido; exigido em *HEAT TRANSFER transiente.".format(
+                    getattr(mat, "specific_heat_line", 0), mat.name))
+            if getattr(mat, "density", None) is None:
+                errors.append("Material {0} sem *DENSITY; exigido em *HEAT TRANSFER transiente (sem densidade padrao).".format(
+                    mat.name))
 
     # Validacao dos campos de saida ANTES do solve (D1).
     if kinds and not ("heat" in kinds and (kinds - {"heat"})):

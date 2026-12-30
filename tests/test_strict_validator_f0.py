@@ -115,8 +115,9 @@ def test_elastic_dependente_de_temperatura_recusado_duas_linhas(tmp_path):
     assert any("primeira temperatura" in w for w in model.phase4_warnings)
     inp_t = inp.replace("*STEP\n", "*INITIAL CONDITIONS, TYPE=TEMPERATURE\n" + "1, 50.\n*STEP\n", 1)
     model_t = parse_inp(_write(tmp_path, "etemp2t.inp", inp_t))
-    with pytest.raises(InpNotImplementedError, match="dependente de temperatura"):
-        validate_capabilities(model_t)
+    # Fase 6 (D10): *ELASTIC isotropico dependente de temperatura com campo de
+    # temperatura e interpolado como no CCX 2.23.
+    validate_capabilities(model_t)
 
 
 def test_elastic_dependente_de_temperatura_recusado_terceira_coluna(tmp_path):
@@ -168,8 +169,8 @@ def test_expansion_aceito_sem_fisica_termica_e_recusado_com_termica(tmp_path):
         CUBE.replace("*ELASTIC\n210000., 0.3\n", "*ELASTIC\n210000., 0.3\n*EXPANSION\n1.2e-5\n")
         + "*STEP\n*HEAT TRANSFER, STEADY STATE\n*END STEP\n"
     )
-    with pytest.raises(InpNotImplementedError, match="EXPANSION com fisica termica"):
-        validate_capabilities(parse_inp(_write(tmp_path, "exp_bad.inp", inp_bad)))
+    # Fase 6: *EXPANSION com passo termico e aceito (a dilatacao nao entra na conducao).
+    validate_capabilities(parse_inp(_write(tmp_path, "exp_bad.inp", inp_bad)))
 
 
 def test_physical_constants_aceito_em_estatica_e_recusado_com_radiacao(tmp_path):

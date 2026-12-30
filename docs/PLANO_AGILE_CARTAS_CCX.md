@@ -30,7 +30,7 @@ Documentos de apoio: [matriz de cobertura](MATRIZ_COBERTURA_CARTAS_CCX.md), [cat
 |---|---|
 | Agora | Isotrópico constante: `*ELASTIC` de uma linha, `*DENSITY` de uma linha e Neo-Hooke. Tabelas de temperatura são recusadas. |
 | Fase 4 | `*ELASTIC` ORTHO e ANISO, e `*ORIENTATION`. |
-| Fase 6 | Tabelas de temperatura de todas as propriedades, mais `*SPECIFIC HEAT`. |
+| Fase 6 | Tabelas de temperatura de todas as propriedades, mais `*SPECIFIC HEAT`. Implementada em 30/12/2026 na branch fase6 (ver docs/Fases/FASE_06_termica.md). |
 | Fase 8 | `*PLASTIC` e outros modelos hiperelásticos. |
 
 ## 2. Regras do projeto

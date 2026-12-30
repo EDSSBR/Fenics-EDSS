@@ -32,7 +32,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*ELASTIC` | parcial (isotrópico, ORTHO, ENGINEERING CONSTANTS e ANISO; tabela de temperatura sem campo de temperatura usa a primeira temperatura, como o CCX) | existente; anisotrópico em 4 | 0031 - ELASTIC_ANISO_aniso |
 | `*HYPERELASTIC` | parcial (só NEO HOOKE) | existente; Ogden em 8 | 0003 - Beam_hyper; Ogden: 0052 - HYPERELASTIC_OGDEN_beamog |
 | `*DENSITY` | suportada (constante; D7 água se ausente; tabela T recusada) | 0 (concluída) | 0011 - DENSITY_achtelg |
-| `*EXPANSION` | condicional (D1: aceita só sem física térmica; recusada com térmica) | 0 / 6 | 0033 - EXPANSION_beam8t |
+| `*EXPANSION` | implementada (F6: estática com `*TEMPERATURE`, ISO/ORTHO/ANISO) | 0 / 6 | 0033 - EXPANSION_beam8t |
 | `*PLASTIC` | recusada | 8 | 0048 - PLASTIC_anipla2 |
 | `*CYCLIC HARDENING` | recusada | 8 | 0054 - CYCLIC_HARDENING_beampik |
 | `*RATE DEPENDENT` | recusada | 8 | 0055 - RATE_DEPENDENT_beam8pjc |
@@ -43,7 +43,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*CREEP` | recusada | 8 | 0053 - CREEP_beamcr4 |
 | `*DAMPING` | implementada (Rayleigh, em *DYNAMIC) | 7 | 0045 - DAMPING_dashpot6 |
 | `*CONDUCTIVITY` | parcial (isotrópica) | existente | 0007 - Beam_thermal |
-| `*SPECIFIC HEAT` | recusada | 6 | 0035 - SPECIFIC_HEAT_ring4 |
+| `*SPECIFIC HEAT` | implementada (F6, transiente) | 6 | 0035 - SPECIFIC_HEAT_ring4 |
 | `*CHANGE MATERIAL` | recusada | 11 | 0070 - CHANGE_MATERIAL_anipla5 |
 | `*CHANGE PLASTIC` | recusada | 11 | 0070 - CHANGE_MATERIAL_anipla5 |
 | `*DEPVAR` | recusada | 11 | 0071 - USER_MATERIAL_sc123creep |
@@ -109,7 +109,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*STATIC` | parcial | existente | 0001 - Beam_2elem |
 | `*FREQUENCY` | suportada (SLEPc GHEP/shift-invert, faixa Hz, STORAGE, corpo rígido, participação/massa efetiva, D7, vínculos F2; PERTURBATION/GLOBAL/CYCMPC/NLGEOM recusados) | 5 (branch fase5) | 0020 - SPRING_FREQUENCY_spring3 |
 | `*BUCKLE` | suportada (pré-carga estática linear + K_g, SLEPc GHEP, vínculos F2; NLGEOM/HYPERELASTIC recusados) | 5 (branch fase5) | 0032 - BUCKLE_beam8b |
-| `*HEAT TRANSFER` | parcial (só STEADY STATE) | existente; transiente em 6 | 0007 - Beam_thermal |
+| `*HEAT TRANSFER` | implementada (STEADY STATE; transiente só com DIRECT) | existente; transiente em 6 | 0007 - Beam_thermal |
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | recusada | 6 | 0040 - UNCOUPLED_TEMP_DISP_thermomech2 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | recusada | 6 | 0035 - SPECIFIC_HEAT_ring4 |
 | `*DYNAMIC` | parcial (DIRECT implicito; explicito e automatico recusados) | 7 | 0042 - DYNAMIC_dyncube |
@@ -131,11 +131,11 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*DLOAD` | parcial (`P1..P6`, `GRAV`, `CENTRIF` + `AMPLITUDE` sem NLGEOM) | 1 (concluída); seguidora em 8 | 0012 - DLOAD_achtelc |
 | `*DSLOAD` | parcial (pressão `P` em superfície `ELEMENT` + `OP`/`AMPLITUDE`, sem NLGEOM) | 1 (concluída); seguidora em 8 | 0014 - DSLOAD_beamd3 |
 | `*AMPLITUDE` | suportada em estática linear (`STEP TIME`/`TOTAL TIME`, `SHIFTX`/`SHIFTY`) | 1 (concluída); NLGEOM em 8 | 0015 - AMPLITUDE_FRICTION_friction3 |
-| `*TEMPERATURE` | recusada | 6 | 0033 - EXPANSION_beam8t |
-| `*INITIAL CONDITIONS` | recusada | 6 | 0034 - INITIAL_CONDITIONS_INITIAL_STRAIN_INCREASE_inistrain2 |
-| `*CFLUX` | recusada | 6 | 0037 - CFLUX_oneel20cf |
-| `*DFLUX` | recusada | 6 | 0036 - DFLUX_oneel20df |
-| `*FILM` | recusada | 6 | 0038 - FILM_oneel20fi |
+| `*TEMPERATURE` | implementada (F6, estática) | 6 | 0033 - EXPANSION_beam8t |
+| `*INITIAL CONDITIONS` | parcial (F6: só TYPE=TEMPERATURE) | 6 | 0034 - INITIAL_CONDITIONS_INITIAL_STRAIN_INCREASE_inistrain2 |
+| `*CFLUX` | implementada (F6) | 6 | 0037 - CFLUX_oneel20cf |
+| `*DFLUX` | implementada (F6: S1..S6, BF) | 6 | 0036 - DFLUX_oneel20df |
+| `*FILM` | implementada (F6) | 6 | 0038 - FILM_oneel20fi |
 | `*RADIATE` | recusada | 6 | 0039 - RADIATE_oneel8ra |
 | `*VIEWFACTOR` | recusada | 6 | 0041 - VIEWFACTOR_furnace |
 | `*BASE MOTION` | recusada | 7 | 0046 - BASE_MOTION_beamdy7bm |
@@ -163,7 +163,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
 | `*HEADING` | suportada (texto + detecção de unidades D8) | 0 (concluída) | 0011 - DENSITY_achtelg |
-| `*PHYSICAL CONSTANTS` | condicional (D1: aceita só sem radiação/convecção/CFD) | 0 / 6 | 0039 - RADIATE_oneel8ra |
+| `*PHYSICAL CONSTANTS` | lida (F6); só entra com `*RADIATE`, que segue recusado | 0 / 6 | 0039 - RADIATE_oneel8ra |
 | `*CONTROLS` | recusada | 8 | 0049 - CONTROLS_GAP_CONDUCTANCE_contact7 |
 | `*TIME POINTS` | recusada | 8 | 0050 - TIME_POINTS_beamnlptp |
 | `*RESTART` | recusada | 11 | 0085 - RESTART_beamwrite |
@@ -208,3 +208,8 @@ Total fora do escopo: 23. Soma: 143.
 ## Térmico acoplado
 
 Recomendação: manter dentro do escopo estrutural as tensões térmicas (`*EXPANSION`, `*TEMPERATURE`, `*UNCOUPLED TEMPERATURE-DISPLACEMENT`) e o `*COUPLED TEMPERATURE-DISPLACEMENT`, porque produzem tensão e deslocamento. O deck do FreeCAD das rodas já traz `*EXPANSION`. A condução térmica entra como meio de obter o campo de temperatura.
+
+
+## Fase 6 (30/12/2026)
+
+Ver docs/Fases/FASE_06_termica.md. Condução permanente com CFLUX/DFLUX/FILM, estática com carga térmica (iso e ortotrópico) e transiente com DIRECT implementados; RADIATE, transiente sem DIRECT e DELTMX seguem recusados.

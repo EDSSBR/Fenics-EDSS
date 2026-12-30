@@ -122,8 +122,9 @@ def test_fc_ignora_metadados_explicitos(tmp_path):
     ).replace("*STEP", "*STEP, INC=2000")
     model = parse_inp(_w(tmp_path, "meta.inp", text), profile="fc")
     keys = {item.keyword for item in model.fc_record.ignored}
-    assert "PHYSICAL CONSTANTS" in keys
-    assert "EXPANSION" in keys
+    # Fase 6: *PHYSICAL CONSTANTS e *EXPANSION sao lidos (nao mais ignorados).
+    assert "PHYSICAL CONSTANTS" not in keys
+    assert "EXPANSION" not in keys
     # *DENSITY e lido (MDF-13, 30/12/2026): nao e mais ignorado com registro.
     assert "DENSITY" not in keys
     assert any(item.keyword == "STEP" for item in model.fc_record.ignored)

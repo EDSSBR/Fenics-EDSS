@@ -94,10 +94,14 @@ def test_elemento_nao_implementado(tmp_path):
         validate_capabilities(model)
 
 
-def test_heat_transiente_nao_implementado(tmp_path):
+def test_heat_transiente_implementado_exige_specific_heat_e_density(tmp_path):
+    # Fase 6: *HEAT TRANSFER transiente implementado; sem *SPECIFIC HEAT/*DENSITY e recusado (D1).
     model = parse_inp(_w(tmp_path, "h.inp", CUBE + "*STEP\n*HEAT TRANSFER\n0.1, 1\n*END STEP\n"))
-    with pytest.raises(InpNotImplementedError, match="transiente"):
+    with pytest.raises(InpNotImplementedError, match="SPECIFIC HEAT"):
         validate_capabilities(model)
+    ok = CUBE.replace("*ELASTIC\n", "*CONDUCTIVITY\n50.\n*SPECIFIC HEAT\n4.5e8\n*DENSITY\n7.8e-9\n*ELASTIC\n")
+    model_ok = parse_inp(_w(tmp_path, "hok.inp", ok + "*STEP\n*HEAT TRANSFER, DIRECT\n0.1, 1\n*BOUNDARY\nBase, 11, 11, 0.\n*END STEP\n"))
+    validate_capabilities(model_ok)
 
 
 def test_cload_fora_do_step_e_erro(tmp_path):

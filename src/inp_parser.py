@@ -84,6 +84,22 @@ class Material:
     density_n_lines: int = 0
     density_temp_dependent: bool = False
     density_params: Optional[str] = None
+    density_table: List[Tuple[Optional[float], float]] = field(default_factory=list)
+    # Fase 6: termica e tabelas de temperatura (D10)
+    conductivity_line: int = 0
+    conductivity_temp_dependent: bool = False
+    conductivity_table: List[Tuple[Optional[float], float]] = field(default_factory=list)
+    specific_heat: Optional[float] = None
+    specific_heat_line: int = 0
+    specific_heat_temp_dependent: bool = False
+    specific_heat_table: List[Tuple[Optional[float], float]] = field(default_factory=list)
+    has_expansion: bool = False
+    expansion: Optional[float] = None
+    expansion_zero: float = 0.0
+    expansion_type: str = "ISO"
+    expansion_line: int = 0
+    expansion_temp_dependent: bool = False
+    expansion_table: List[Tuple[Optional[float], List[float]]] = field(default_factory=list)
 
 
 @dataclass
@@ -203,6 +219,54 @@ class BodyLoad:
 
 
 @dataclass
+class ConcentratedFlux:
+    node: int
+    dof: int
+    value: float
+    amplitude: Optional[str] = None
+    line: int = 0
+
+
+@dataclass
+class DistributedFlux:
+    target: str
+    label: str
+    value: float
+    amplitude: Optional[str] = None
+    line: int = 0
+
+
+@dataclass
+class FilmCondition:
+    target: str
+    label: str
+    sink_temp: float
+    h: float
+    amplitude: Optional[str] = None
+    film_amplitude: Optional[str] = None
+    line: int = 0
+
+
+@dataclass
+class RadiateCondition:
+    target: str
+    label: str
+    sink_temp: float
+    emissivity: float
+    amplitude: Optional[str] = None
+    rad_amplitude: Optional[str] = None
+    line: int = 0
+
+
+@dataclass
+class NodalTemperature:
+    node: int
+    value: float
+    amplitude: Optional[str] = None
+    line: int = 0
+
+
+@dataclass
 class Step:
     loads: List[ConcentratedLoad] = field(default_factory=list)
     dloads: List[SurfaceLoad] = field(default_factory=list)
@@ -245,6 +309,20 @@ class Step:
     dyn_data: List[float] = field(default_factory=list)
     modal_damping: Optional[Dict] = None
     step_loads_only: List[ConcentratedLoad] = field(default_factory=list)
+    # Fase 6: cargas e BCs termicas
+    cfluxes: List[ConcentratedFlux] = field(default_factory=list)
+    dfluxes: List[DistributedFlux] = field(default_factory=list)
+    films: List[FilmCondition] = field(default_factory=list)
+    radiates: List[RadiateCondition] = field(default_factory=list)
+    temperatures: List[NodalTemperature] = field(default_factory=list)
+    cflux_op_new: bool = False
+    dflux_op_new: bool = False
+    film_op_new: bool = False
+    radiate_op_new: bool = False
+    temperature_op_new: bool = False
+    heat_direct: bool = False
+    heat_increments: Optional[List[float]] = None
+    heat_deltmx: Optional[float] = None
 
 
 @dataclass
@@ -267,6 +345,10 @@ class INPModel:
     surfaces: Dict[str, Surface] = field(default_factory=dict)
     amplitudes: Dict[str, Amplitude] = field(default_factory=dict)
     includes: List[Dict] = field(default_factory=list)
+    initial_temperatures: Dict[int, float] = field(default_factory=dict)
+    has_initial_temperature: bool = False
+    initial_temp_line: int = 0
+    physical_constants: Dict[str, float] = field(default_factory=dict)
     element_lines: Dict[str, int] = field(default_factory=dict)
     spring_elements: Dict[int, Element] = field(default_factory=dict)
     springs: List[SpringSection] = field(default_factory=list)
@@ -657,6 +739,13 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                         mat.elastic_temp_dependent = True
                 if len(rows) > 1:
                     mat.elastic_temp_dependent = True
+                # Fase 6 (D10): guarda a tabela E, nu, T para interpolar com campo de temperatura.
+                iso_rows = []
+                for ln_, d_ in rows:
+                    ps = [x.strip() for x in d_.split(",") if x.strip()]
+                    if len(ps) >= 2:
+                        iso_rows.append((float(ps[2]) if len(ps) >= 3 else None, [float(ps[0]), float(ps[1])]))
+                mat.elastic_table = iso_rows
                 continue
             # Ortotropico / constantes de engenharia / anisotropico (Fase 4).
             nconst = 21 if etype in ("ANISO", "ANISOTROPIC") else 9
@@ -730,31 +819,161 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                     rows.append((i + 1, d))
                 i += 1
             mat.density_n_lines += len(rows)
-            if rows:
-                ln, d = rows[0]
-                parts = [x.strip() for x in d.split(",")]
+            for ln, d in rows:
+                parts = [x.strip() for x in d.split(",") if x.strip()]
+                if not parts:
+                    continue
                 try:
-                    mat.density = float(parts[0])
+                    val = float(parts[0])
+                    t_val = float(parts[1]) if len(parts) >= 2 else None
                 except ValueError as exc:
                     raise FCProfileError("L{0}: *DENSITY com valor invalido: {1}".format(ln, d)) from exc
-                if len([x for x in parts[1:] if x]) > 0:
+                if mat.density is None:
+                    mat.density = val
+                mat.density_table.append((t_val, val))
+                if t_val is not None:
                     mat.density_temp_dependent = True
             if len(rows) > 1:
                 mat.density_temp_dependent = True
             continue
 
         if key == "CONDUCTIVITY" and current_material:
+            mat = model.materials[current_material]
+            mat.conductivity_line = lineno
             i += 1
+            rows_k = []
             while i < len(lines) and not _is_keyword_line(lines[i]):
                 s = lines[i].strip()
                 if s and not s.startswith("**"):
-                    parts = [p.strip() for p in s.split(",")]
-                    if parts:
-                        model.materials[current_material].k = float(parts[0])
-                        model.materials[current_material].has_conductivity = True
-                    i += 1
-                    break
+                    rows_k.append((i + 1, s))
                 i += 1
+            for ln, s in rows_k:
+                parts = [p.strip() for p in s.split(",") if p.strip()]
+                if not parts:
+                    continue
+                try:
+                    kv = float(parts[0])
+                    tv = float(parts[1]) if len(parts) >= 2 else None
+                except ValueError as exc:
+                    raise FCProfileError("L{0}: *CONDUCTIVITY invalida: {1}".format(ln, s)) from exc
+                if not mat.has_conductivity:
+                    mat.k = kv
+                    mat.has_conductivity = True
+                mat.conductivity_table.append((tv, kv))
+                if tv is not None:
+                    mat.conductivity_temp_dependent = True
+            if len(rows_k) > 1:
+                mat.conductivity_temp_dependent = True
+            continue
+
+        if key == "SPECIFIC HEAT" and current_material:
+            mat = model.materials[current_material]
+            mat.specific_heat_line = lineno
+            i += 1
+            rows_cp = []
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                s = lines[i].strip()
+                if s and not s.startswith("**"):
+                    rows_cp.append((i + 1, s))
+                i += 1
+            for ln, s in rows_cp:
+                parts = [p.strip() for p in s.split(",") if p.strip()]
+                if not parts:
+                    continue
+                try:
+                    cpv = float(parts[0])
+                    tv = float(parts[1]) if len(parts) >= 2 else None
+                except ValueError as exc:
+                    raise FCProfileError("L{0}: *SPECIFIC HEAT invalido: {1}".format(ln, s)) from exc
+                if mat.specific_heat is None:
+                    mat.specific_heat = cpv
+                mat.specific_heat_table.append((tv, cpv))
+                if tv is not None:
+                    mat.specific_heat_temp_dependent = True
+            if len(rows_cp) > 1:
+                mat.specific_heat_temp_dependent = True
+            continue
+
+        if key == "EXPANSION" and current_material:
+            mat = model.materials[current_material]
+            mat.expansion_line = lineno
+            mat.expansion_type = (_param_val(line, "TYPE") or "ISO").upper()
+            zero_raw = _param_val(line, "ZERO")
+            if zero_raw is not None:
+                try:
+                    mat.expansion_zero = float(zero_raw)
+                except ValueError as exc:
+                    raise FCProfileError("L{0}: *EXPANSION, ZERO invalido: {1}".format(lineno, zero_raw)) from exc
+            i += 1
+            rows_exp = []
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                s = lines[i].strip()
+                if s and not s.startswith("**"):
+                    rows_exp.append((i + 1, s))
+                i += 1
+            for ln, s in rows_exp:
+                parts = [p.strip() for p in s.split(",") if p.strip()]
+                if not parts:
+                    continue
+                try:
+                    vals = [float(x) for x in parts]
+                except ValueError as exc:
+                    raise FCProfileError("L{0}: *EXPANSION invalido: {1}".format(ln, s)) from exc
+                if mat.expansion_type in ("ISO", "ISOTROPIC"):
+                    av = vals[0]
+                    tv = vals[1] if len(vals) >= 2 else None
+                    if not mat.has_expansion:
+                        mat.expansion = av
+                        mat.has_expansion = True
+                    mat.expansion_table.append((tv, [av]))
+                    if tv is not None:
+                        mat.expansion_temp_dependent = True
+                else:
+                    if not mat.has_expansion:
+                        mat.expansion = vals[0]
+                        mat.has_expansion = True
+                    mat.expansion_table.append((None, vals))
+            if len(rows_exp) > 1:
+                mat.expansion_temp_dependent = True
+            continue
+
+        if key == "PHYSICAL CONSTANTS":
+            az = _param_val(line, "ABSOLUTE ZERO")
+            sb = _param_val(line, "STEFAN BOLTZMANN")
+            if az is not None:
+                try:
+                    model.physical_constants["absolute_zero"] = float(az)
+                except ValueError as exc:
+                    raise FCProfileError("L{0}: *PHYSICAL CONSTANTS, ABSOLUTE ZERO invalido: {1}".format(lineno, az)) from exc
+            if sb is not None:
+                try:
+                    model.physical_constants["stefan_boltzmann"] = float(sb)
+                except ValueError as exc:
+                    raise FCProfileError("L{0}: *PHYSICAL CONSTANTS, STEFAN BOLTZMANN invalido: {1}".format(lineno, sb)) from exc
+            i += 1
+            continue
+
+        if key == "INITIAL CONDITIONS":
+            ic_type = (_param_val(line, "TYPE") or "").upper()
+            i += 1
+            if ic_type == "TEMPERATURE":
+                model.has_initial_temperature = True
+                model.initial_temp_line = lineno
+                while i < len(lines) and not _is_keyword_line(lines[i]):
+                    raw = lines[i].strip()
+                    if raw and not raw.startswith("**"):
+                        parts = [p.strip() for p in raw.split(",") if p.strip()]
+                        if len(parts) >= 2:
+                            try:
+                                tval = float(parts[1])
+                            except ValueError as exc:
+                                raise FCProfileError("L{0}: *INITIAL CONDITIONS invalido: {1}".format(i + 1, raw)) from exc
+                            for nid in _set_targets(model, parts[0], i + 1, "INITIAL CONDITIONS"):
+                                model.initial_temperatures[nid] = tval
+                    i += 1
+            else:
+                while i < len(lines) and not _is_keyword_line(lines[i]):
+                    i += 1
             continue
 
         if key in ("ORIENTATION", "TRANSFORM"):
@@ -1261,10 +1480,140 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
 
         if key == "HEAT TRANSFER":
             model.analysis_type = "heat"
+            ht_params = [p.split("=", 1)[0].strip().upper() for p in keyword_params(line)]
             if current_step:
                 current_step.analysis_type = "heat"
                 current_step.heat_steady = "STEADY" in upper.replace(" ", "")
+                current_step.heat_direct = "DIRECT" in ht_params
+                dm = _param_val(line, "DELTMX")
+                if dm is not None:
+                    try:
+                        current_step.heat_deltmx = float(dm)
+                    except ValueError as exc:
+                        raise FCProfileError("L{0}: *HEAT TRANSFER, DELTMX invalido: {1}".format(lineno, dm)) from exc
             i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                data = lines[i].strip()
+                if data and not data.startswith("**"):
+                    try:
+                        inc = [float(x.strip()) for x in data.split(",") if x.strip()]
+                    except ValueError:
+                        inc = None
+                    if inc and current_step is not None:
+                        current_step.heat_increments = inc
+                        current_step.static_increments = inc
+                    i += 1
+                    break
+                i += 1
+            continue
+
+        if key == "CFLUX":
+            if current_step is None:
+                raise FCProfileError("L{0}: *CFLUX fora de *STEP.".format(lineno))
+            if _op_new(line):
+                current_step.cflux_op_new = True
+            cf_amp = _param_val(line, "AMPLITUDE")
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    parts = [p.strip() for p in raw.split(",")]
+                    if len(parts) >= 3:
+                        try:
+                            dof = int(parts[1])
+                            val = float(parts[2])
+                        except ValueError as exc:
+                            raise FCProfileError("L{0}: *CFLUX invalido: {1}".format(i + 1, raw)) from exc
+                        if dof not in (0, 11):
+                            raise FCProfileError("L{0}: *CFLUX dof={1} invalido (use 0 ou 11).".format(i + 1, dof))
+                        for nid in _set_targets(model, parts[0], i + 1, "CFLUX"):
+                            current_step.cfluxes.append(ConcentratedFlux(nid, dof, val, amplitude=cf_amp, line=i + 1))
+                i += 1
+            continue
+
+        if key == "DFLUX":
+            if current_step is None:
+                raise FCProfileError("L{0}: *DFLUX fora de *STEP.".format(lineno))
+            if _op_new(line):
+                current_step.dflux_op_new = True
+            df_amp = _param_val(line, "AMPLITUDE")
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    parts = [p.strip() for p in raw.split(",")]
+                    if len(parts) >= 3:
+                        try:
+                            val = float(parts[2])
+                        except ValueError as exc:
+                            raise FCProfileError("L{0}: *DFLUX invalido: {1}".format(i + 1, raw)) from exc
+                        current_step.dfluxes.append(DistributedFlux(parts[0], parts[1].upper(), val, amplitude=df_amp, line=i + 1))
+                i += 1
+            continue
+
+        if key == "FILM":
+            if current_step is None:
+                raise FCProfileError("L{0}: *FILM fora de *STEP.".format(lineno))
+            if _op_new(line):
+                current_step.film_op_new = True
+            fm_amp = _param_val(line, "AMPLITUDE")
+            fm_hamp = _param_val(line, "FILM AMPLITUDE")
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    parts = [p.strip() for p in raw.split(",")]
+                    if len(parts) >= 4:
+                        try:
+                            tsink = float(parts[2])
+                            hval = float(parts[3])
+                        except ValueError as exc:
+                            raise FCProfileError("L{0}: *FILM invalido: {1}".format(i + 1, raw)) from exc
+                        current_step.films.append(FilmCondition(parts[0], parts[1].upper(), tsink, hval, amplitude=fm_amp, film_amplitude=fm_hamp, line=i + 1))
+                i += 1
+            continue
+
+        if key == "RADIATE":
+            if current_step is None:
+                raise FCProfileError("L{0}: *RADIATE fora de *STEP.".format(lineno))
+            if _op_new(line):
+                current_step.radiate_op_new = True
+            rd_amp = _param_val(line, "AMPLITUDE")
+            rd_eamp = _param_val(line, "RADIATION AMPLITUDE")
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    parts = [p.strip() for p in raw.split(",")]
+                    if len(parts) >= 4:
+                        try:
+                            tsink = float(parts[2])
+                            eps = float(parts[3])
+                        except ValueError as exc:
+                            raise FCProfileError("L{0}: *RADIATE invalido: {1}".format(i + 1, raw)) from exc
+                        current_step.radiates.append(RadiateCondition(parts[0], parts[1].upper(), tsink, eps, amplitude=rd_amp, rad_amplitude=rd_eamp, line=i + 1))
+                i += 1
+            continue
+
+        if key == "TEMPERATURE":
+            if current_step is None:
+                raise FCProfileError("L{0}: *TEMPERATURE fora de *STEP.".format(lineno))
+            if _op_new(line):
+                current_step.temperature_op_new = True
+            t_amp = _param_val(line, "AMPLITUDE")
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    parts = [p.strip() for p in raw.split(",") if p.strip()]
+                    if len(parts) >= 2:
+                        try:
+                            tval = float(parts[1])
+                        except ValueError as exc:
+                            raise FCProfileError("L{0}: *TEMPERATURE invalido: {1}".format(i + 1, raw)) from exc
+                        for nid in _set_targets(model, parts[0], i + 1, "TEMPERATURE"):
+                            current_step.temperatures.append(NodalTemperature(nid, tval, amplitude=t_amp, line=i + 1))
+                i += 1
             continue
 
 
@@ -1802,7 +2151,30 @@ def effective_steps(model: INPModel) -> List[Step]:
     cl_state: Dict[Tuple[int, int], Tuple[float, Optional[str]]] = {}
     dl_state: Dict[Tuple[int, str], Tuple[float, Optional[str]]] = {}
     body_state: List[Tuple[BodyLoad, Optional[str]]] = []
+    cf_state: Dict[int, Tuple[float, Optional[str]]] = {}
+    df_state: Dict[Tuple[int, str], Tuple[float, Optional[str]]] = {}
+    fm_state: Dict[Tuple[int, str], Tuple[float, float, Optional[str], Optional[str]]] = {}
+    rd_state: Dict[Tuple[int, str], Tuple[float, float, Optional[str], Optional[str]]] = {}
+    temp_state: Dict[int, Tuple[float, Optional[str]]] = {}
     total_time = 0.0
+
+    def _expand_surface_face_target(target: str, label: str, prefix: str, card: str, ln: int) -> List[Tuple[int, str]]:
+        lbl = label.upper()
+        if lbl == prefix:
+            sf = surfs_up.get(target.upper())
+            if sf is None:
+                raise FCProfileError("L{0}: *{1} referencia *SURFACE inexistente: '{2}'.".format(ln, card, target))
+            if sf.surf_type != "ELEMENT":
+                raise FCProfileError("L{0}: *{1} exige *SURFACE TYPE=ELEMENT.".format(ln, card))
+            res_sf = []
+            for stgt, flabel in sf.faces:
+                fl = flabel.upper()
+                if not (fl.startswith("S") and fl[1:].isdigit()):
+                    raise FCProfileError("L{0}: *SURFACE '{1}' face '{2}' invalida.".format(sf.line, sf.name, flabel))
+                for eid in _dload_elements(stgt):
+                    res_sf.append((eid, prefix + fl[1:]))
+            return res_sf
+        return [(eid, lbl) for eid in _dload_elements(target)]
     for step in model.steps:
         inc = list(step.static_increments or [])
         period = inc[1] if len(inc) >= 2 and inc[1] > 0 else 1.0
@@ -1961,6 +2333,129 @@ def effective_steps(model: INPModel) -> List[Step]:
                 e for e in eq_state
                 if not (int(e.terms[0][0]) in rem_nodes and rem.dof1 <= e.terms[0][1] <= rem.dof2)
             ]
+        is_trans_heat = (step.analysis_type == "heat" and not step.heat_steady)
+        eff.start_time = total_time - period
+        eff.heat_direct = step.heat_direct
+        eff.heat_increments = list(step.heat_increments) if step.heat_increments else None
+        eff.heat_deltmx = step.heat_deltmx
+
+        # CFLUX
+        if step.cflux_op_new:
+            cf_state = {}
+        this_cf: Dict[int, Tuple[float, Optional[str]]] = {}
+        for cf in step.cfluxes:
+            if is_trans_heat:
+                pv, pa = this_cf.get(cf.node, (0.0, None))
+                this_cf[cf.node] = (pv + cf.value, cf.amplitude or pa)
+            else:
+                fac, keep_amp = _amp_eval(cf.amplitude, period, total_time)
+                pv, pa = this_cf.get(cf.node, (0.0, None))
+                if keep_amp and (pv == 0.0 or pa == keep_amp):
+                    this_cf[cf.node] = (pv + cf.value, keep_amp)
+                else:
+                    ep = pv * _amp_eval(pa, period, total_time)[0] if pa else pv
+                    this_cf[cf.node] = (ep + cf.value * fac, None)
+        cf_state.update(this_cf)
+        eff.cfluxes = [
+            ConcentratedFlux(n, 11, v if is_trans_heat else (v * _amp_eval(a, period, total_time)[0] if a else v),
+                             amplitude=(a if is_trans_heat else None))
+            for n, (v, a) in sorted(cf_state.items())
+        ]
+
+        # DFLUX
+        if step.dflux_op_new:
+            df_state = {}
+        this_df: Dict[Tuple[int, str], Tuple[float, Optional[str]]] = {}
+        for df in step.dfluxes:
+            pairs = _expand_surface_face_target(df.target, df.label, "S", "DFLUX", df.line)
+            for eid, lbl in pairs:
+                key = (eid, lbl)
+                if is_trans_heat:
+                    pv, pa = this_df.get(key, (0.0, None))
+                    this_df[key] = (pv + df.value, df.amplitude or pa)
+                else:
+                    fac, keep_amp = _amp_eval(df.amplitude, period, total_time)
+                    pv, pa = this_df.get(key, (0.0, None))
+                    if keep_amp and (pv == 0.0 or pa == keep_amp):
+                        this_df[key] = (pv + df.value, keep_amp)
+                    else:
+                        ep = pv * _amp_eval(pa, period, total_time)[0] if pa else pv
+                        this_df[key] = (ep + df.value * fac, None)
+        df_state.update(this_df)
+        eff.dfluxes = [
+            DistributedFlux(str(e), l, v if is_trans_heat else (v * _amp_eval(a, period, total_time)[0] if a else v),
+                            amplitude=(a if is_trans_heat else None))
+            for (e, l), (v, a) in sorted(df_state.items())
+        ]
+
+        # FILM
+        if step.film_op_new:
+            fm_state = {}
+        for fm in step.films:
+            for eid, lbl in _expand_surface_face_target(fm.target, fm.label, "F", "FILM", fm.line):
+                if is_trans_heat:
+                    fm_state[(eid, lbl)] = (fm.sink_temp, fm.h, fm.amplitude, fm.film_amplitude)
+                else:
+                    ft, kt = _amp_eval(fm.amplitude, period, total_time)
+                    fh, kh = _amp_eval(fm.film_amplitude, period, total_time)
+                    fm_state[(eid, lbl)] = (fm.sink_temp if kt else fm.sink_temp * ft,
+                                            fm.h if kh else fm.h * fh, kt, kh)
+        eff.films = [
+            FilmCondition(
+                str(e), l,
+                ts if is_trans_heat else (ts * _amp_eval(at, period, total_time)[0] if at else ts),
+                hv if is_trans_heat else (hv * _amp_eval(ah, period, total_time)[0] if ah else hv),
+                amplitude=(at if is_trans_heat else None),
+                film_amplitude=(ah if is_trans_heat else None),
+            )
+            for (e, l), (ts, hv, at, ah) in sorted(fm_state.items())
+        ]
+
+        # RADIATE
+        if step.radiate_op_new:
+            rd_state = {}
+        for rd in step.radiates:
+            for eid, lbl in _expand_surface_face_target(rd.target, rd.label, "R", "RADIATE", rd.line):
+                if is_trans_heat:
+                    rd_state[(eid, lbl)] = (rd.sink_temp, rd.emissivity, rd.amplitude, rd.rad_amplitude)
+                else:
+                    ft, kt = _amp_eval(rd.amplitude, period, total_time)
+                    fe, ke = _amp_eval(rd.rad_amplitude, period, total_time)
+                    rd_state[(eid, lbl)] = (rd.sink_temp if kt else rd.sink_temp * ft,
+                                            rd.emissivity if ke else rd.emissivity * fe, kt, ke)
+        eff.radiates = [
+            RadiateCondition(
+                str(e), l,
+                ts if is_trans_heat else (ts * _amp_eval(at, period, total_time)[0] if at else ts),
+                ev if is_trans_heat else (ev * _amp_eval(ae, period, total_time)[0] if ae else ev),
+                amplitude=(at if is_trans_heat else None),
+                rad_amplitude=(ae if is_trans_heat else None),
+            )
+            for (e, l), (ts, ev, at, ae) in sorted(rd_state.items())
+        ]
+
+        # TEMPERATURE (para estatica termo-mecanica)
+        if step.temperature_op_new:
+            temp_state = {}
+        for nt in step.temperatures:
+            fac, keep_amp = _amp_eval(nt.amplitude, period, total_time)
+            temp_state[nt.node] = (nt.value if keep_amp else nt.value * fac, keep_amp)
+        eff.temperatures = [
+            NodalTemperature(n, v * _amp_eval(a, period, total_time)[0] if a else v)
+            for n, (v, a) in sorted(temp_state.items())
+        ]
+
+        # Para passos transientes, preserva amplitude nos BCs tambem
+        if is_trans_heat:
+            bc_raw: Dict[Tuple[int, int], Tuple[float, Optional[str]]] = {}
+            for bc in model.initial_boundary:
+                bc_raw[(bc.node, bc.dof)] = (bc.value, bc.amplitude)
+            if step.boundary_op_new:
+                bc_raw = {}
+            for bc in step.boundary:
+                bc_raw[(bc.node, bc.dof)] = (bc.value, bc.amplitude)
+            eff.boundary = [BoundaryCondition(n, d, v, amplitude=a) for (n, d), (v, a) in bc_raw.items()]
+
         eff.body_loads = eff_body
         eff.equations = list(eq_state)
         out.append(eff)

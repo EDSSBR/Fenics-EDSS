@@ -48,6 +48,8 @@ def resolve_densities(model, steps, default_density: float = WATER_DENSITY_MM_N_
     for st in steps:
         for bl in getattr(st, "body_loads", []):
             loaded.update(int(e) for e in bl.elements)
+        if getattr(st, "analysis_type", "") == "heat" and not getattr(st, "heat_steady", False):
+            loaded.update(mats.keys())
     rho: Dict[int, float] = {}
     report: Dict[str, Dict] = {}
     warnings: List[str] = []
