@@ -252,6 +252,15 @@ def run_linear_static_step(model, step, output_base: str, debug: int = 0, profil
     domain, V = ctx.domain, ctx.V
     solver_used, auto_info = resolve_solver_choice(solver, ctx.ndofs, auto_lu_max_dofs)
 
+    from fc_constraints import has_linear_constraints, solve_static_with_constraints
+    if has_linear_constraints(model, step):
+        return solve_static_with_constraints(
+            ctx, model, step, solver_used=solver_used, rtol=rtol, debug=debug,
+            output_base=output_base, stages=stages, t0=t0,
+            write_fields_fn=_write_fc_linear_fields, write_vtk_fn=write_vtk_function,
+            auto_info=auto_info,
+        )
+
     boundary = step.boundary if step.boundary is not None else model.boundary
     bcs, constrained_rows = collect_constrained_dofs(V, model, True, boundary=boundary)
     log_fc_stage("collect_constrained_dofs", t0, stages)
@@ -756,6 +765,9 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
             "reaction_totals": rx.get("totals"),
             "applied_totals": rx.get("applied_totals"),
             "solver": extra.get("solver_info"),
+            "aux_displacements": extra.get("aux_displacements"),
+            "aux_reactions": extra.get("aux_reactions"),
+            "constraints": extra.get("constraints_summary"),
         })
     honored = honored or []
 

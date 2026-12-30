@@ -55,7 +55,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
 | `*SOLID SECTION` | parcial | existente | 0001 - Beam_2elem |
-| `*SPRING` | recusada | 2 | 0020 - SPRING_FREQUENCY_spring3 |
+| `*SPRING` | parcial (`SPRINGA`/`SPRING1`/`SPRING2` linear constante; `NONLINEAR`/`ORIENTATION`/T recusados) | 2 (parcial) | 0020 - SPRING_FREQUENCY_spring3 |
 | `*MASS` | recusada | 2 | 0021 - MASS_mass3 |
 | `*PRE-TENSION SECTION` | recusada | 2 | 0022 - PRETENSION_SECTION_pret2 |
 | `*DASHPOT` | recusada | 7 | 0043 - MODAL_DYNAMIC_dashpot1 |
@@ -72,9 +72,9 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
 | `*BOUNDARY` | parcial | existente | 0001 - Beam_2elem |
-| `*EQUATION` | recusada | 2 | 0017 - EQUATION_achtel2 |
-| `*MPC` | recusada | 2 | 0018 - MPC_beammpc |
-| `*RIGID BODY` | recusada | 2 | 0019 - RIGID_BODY_beamrb |
+| `*EQUATION` | suportada em estática linear (homogênea, não homogênea via nó prescrito, `NSET`, `REMOVE`/`REMOVE ALL`) | 2 (concluída) | 0017 - EQUATION_achtel2 |
+| `*MPC` | recusada explicitamente (`PLANE`/`STRAIGHT`/`BEAM`/`USER` são não lineares no CCX 2.23 sec. 7.92 -> Fase 8; `MEANROT` pendente) | 2 / 8 | 0018 - MPC_beammpc |
+| `*RIGID BODY` | suportada em estática linear (`NSET`/`ELSET`, `REF NODE`/`ROT NODE` ou padrões; `NLGEOM` recusado -> Fase 8) | 2 (concluída); NLGEOM em 8 | 0019 - RIGID_BODY_beamrb |
 | `*TIE` | recusada | 2 | 0023 - TIE_beamptied1 |
 | `*COUPLING` | recusada | 2 | 0024 - COUPLING_hinge |
 | `*KINEMATIC` | recusada | 2 | 0024 - COUPLING_hinge |

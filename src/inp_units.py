@@ -224,6 +224,10 @@ def convert_model(model, system: str) -> None:
         nd.x *= L
         nd.y *= L
         nd.z *= L
+    k_scale = F / L
+    for sp in getattr(model, "springs", []):
+        if sp.stiffness is not None:
+            sp.stiffness *= k_scale
     for mat in model.materials.values():
         if getattr(mat, "has_elastic", False):
             mat.E *= S

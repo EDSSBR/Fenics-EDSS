@@ -135,6 +135,49 @@ class Amplitude:
 
 
 @dataclass
+class Equation:
+    terms: List[Tuple[str, int, float]] = field(default_factory=list)
+    line: int = 0
+
+
+@dataclass
+class EquationRemove:
+    target: str
+    dof1: int
+    dof2: int
+    line: int = 0
+
+
+@dataclass
+class SpringSection:
+    elset: str
+    stiffness: Optional[float] = None
+    dof1: Optional[int] = None
+    dof2: Optional[int] = None
+    nonlinear: bool = False
+    orientation: Optional[str] = None
+    temp_dependent: bool = False
+    n_lines: int = 0
+    line: int = 0
+
+
+@dataclass
+class RigidBody:
+    nset: Optional[str] = None
+    elset: Optional[str] = None
+    ref_node: Optional[int] = None
+    rot_node: Optional[int] = None
+    line: int = 0
+
+
+@dataclass
+class MPC:
+    kind: str
+    nodes: List[int] = field(default_factory=list)
+    line: int = 0
+
+
+@dataclass
 class BodyLoad:
     """*DLOAD GRAV ou CENTRIF (carga de corpo do CalculiX).
 
@@ -173,6 +216,9 @@ class Step:
     # NLGEOM do *STEP: None (nao informado), "YES" ou "NO". O CalculiX ignora NLGEOM no *STATIC.
     nlgeom_param: Optional[str] = None
     static_direct: bool = False
+    equations: List[Equation] = field(default_factory=list)
+    equation_removes: List[EquationRemove] = field(default_factory=list)
+    equation_remove_all: bool = False
 
 
 @dataclass
@@ -196,6 +242,11 @@ class INPModel:
     amplitudes: Dict[str, Amplitude] = field(default_factory=dict)
     includes: List[Dict] = field(default_factory=list)
     element_lines: Dict[str, int] = field(default_factory=dict)
+    spring_elements: Dict[int, Element] = field(default_factory=dict)
+    springs: List[SpringSection] = field(default_factory=list)
+    equations: List[Equation] = field(default_factory=list)
+    rigid_bodies: List[RigidBody] = field(default_factory=list)
+    mpcs: List[MPC] = field(default_factory=list)
 
 
 
@@ -457,6 +508,26 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
             elset_m = re.search(r"ELSET\s*=\s*(\w+)", line, flags=re.IGNORECASE)
             elset_name = elset_m.group(1) if elset_m else None
             model.element_lines.setdefault(etype, lineno)
+            if etype in ("SPRINGA", "SPRING1", "SPRING2"):
+                expected_sp = 1 if etype == "SPRING1" else 2
+                i += 1
+                e_ids = []
+                while i < len(lines) and not _is_keyword_line(lines[i]):
+                    raw = lines[i].strip()
+                    if raw and not raw.startswith("**"):
+                        toks = [p.strip() for p in raw.split(",") if p.strip()]
+                        if len(toks) >= 1 + expected_sp:
+                            try:
+                                eid = int(toks[0])
+                                enodes = [int(t) for t in toks[1:1 + expected_sp]]
+                                model.spring_elements[eid] = Element(id=eid, type=etype, nodes=enodes)
+                                e_ids.append(eid)
+                            except ValueError:
+                                pass
+                    i += 1
+                if elset_name and e_ids:
+                    model.elsets.setdefault(elset_name, []).extend(e_ids)
+                continue
             supported_elem = etype in ("C3D4", "C3D8", "C3D10")
             npe = NODES_PER_ELEMENT.get(etype)
             i += 1
@@ -840,6 +911,154 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 i += 1
             continue
 
+        if key == "EQUATION":
+            pnames = [p.split("=", 1)[0].strip().upper() for p in keyword_params(line)]
+            if "REMOVE ALL" in pnames:
+                if current_step is None:
+                    raise FCProfileError("L{0}: *EQUATION, REMOVE ALL so pode ser usado dentro de *STEP.".format(lineno))
+                current_step.equation_remove_all = True
+                i += 1
+                continue
+            if "REMOVE" in pnames:
+                if current_step is None:
+                    raise FCProfileError("L{0}: *EQUATION, REMOVE so pode ser usado dentro de *STEP.".format(lineno))
+                i += 1
+                while i < len(lines) and not _is_keyword_line(lines[i]):
+                    raw = lines[i].strip()
+                    if raw and not raw.startswith("**"):
+                        parts = [p.strip() for p in raw.split(",") if p.strip()]
+                        if len(parts) >= 2:
+                            d1 = int(parts[1])
+                            d2 = int(parts[2]) if len(parts) >= 3 else d1
+                            current_step.equation_removes.append(
+                                EquationRemove(target=parts[0], dof1=d1, dof2=d2, line=i + 1)
+                            )
+                    i += 1
+                continue
+            if current_step is not None:
+                raise FCProfileError("L{0}: *EQUATION (definicao) deve ficar antes de *STEP (use REMOVE/REMOVE ALL dentro do passo).".format(lineno))
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if not raw or raw.startswith("**"):
+                    i += 1
+                    continue
+                eq_line = i + 1
+                try:
+                    n_terms = int(raw.split(",")[0].strip())
+                except ValueError:
+                    raise FCProfileError("L{0}: *EQUATION esperava numero de termos, recebido: '{1}'.".format(eq_line, raw))
+                if n_terms < 1:
+                    raise FCProfileError("L{0}: *EQUATION com numero de termos invalido: {1}.".format(eq_line, n_terms))
+                i += 1
+                toks: List[str] = []
+                while i < len(lines) and not _is_keyword_line(lines[i]) and len(toks) < 3 * n_terms:
+                    r2 = lines[i].strip()
+                    if r2 and not r2.startswith("**"):
+                        toks.extend([p.strip() for p in r2.split(",") if p.strip()])
+                    i += 1
+                if len(toks) < 3 * n_terms:
+                    raise FCProfileError("L{0}: *EQUATION incompleta (esperados {1} termos = {2} valores, lidos {3}).".format(
+                        eq_line, n_terms, 3 * n_terms, len(toks)))
+                terms: List[Tuple[str, int, float]] = []
+                for t_idx in range(n_terms):
+                    node_tok = toks[3 * t_idx]
+                    dof_v = int(toks[3 * t_idx + 1])
+                    coef_v = float(toks[3 * t_idx + 2])
+                    terms.append((node_tok, dof_v, coef_v))
+                model.equations.append(Equation(terms=terms, line=eq_line))
+            continue
+
+        if key == "SPRING":
+            elset_sp = _param_val(line, "ELSET") or ""
+            pnames = [p.split("=", 1)[0].strip().upper() for p in keyword_params(line)]
+            is_nl_sp = "NONLINEAR" in pnames
+            ori_sp = _param_val(line, "ORIENTATION")
+            sp_sec = SpringSection(
+                elset=elset_sp, nonlinear=is_nl_sp, orientation=ori_sp, line=lineno
+            )
+            data_lines = []
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    data_lines.append((i + 1, raw))
+                i += 1
+            if data_lines:
+                first_toks = [t.strip() for t in data_lines[0][1].split(",") if t.strip()]
+                def _is_pure_int(tok: str) -> bool:
+                    return ("." not in tok) and ("e" not in tok.lower()) and tok.lstrip("+-").isdigit()
+                idx_k = 0
+                if first_toks and len(first_toks) <= 2 and all(_is_pure_int(t) for t in first_toks):
+                    sp_sec.dof1 = int(first_toks[0])
+                    if len(first_toks) == 2:
+                        sp_sec.dof2 = int(first_toks[1])
+                    idx_k = 1
+                k_lines = data_lines[idx_k:]
+                sp_sec.n_lines = len(k_lines)
+                if k_lines:
+                    ktoks = [t.strip() for t in k_lines[0][1].split(",") if t.strip()]
+                    if ktoks:
+                        try:
+                            sp_sec.stiffness = float(ktoks[0])
+                        except ValueError:
+                            sp_sec.stiffness = None
+                    if len(k_lines) > 1 or len(ktoks) >= 3:
+                        sp_sec.temp_dependent = True
+            model.springs.append(sp_sec)
+            continue
+
+        if key == "RIGID BODY":
+            rb_nset = _param_val(line, "NSET")
+            rb_elset = _param_val(line, "ELSET")
+            ref_raw = _param_val(line, "REF NODE")
+            rot_raw = _param_val(line, "ROT NODE")
+            ref_id = int(ref_raw) if ref_raw is not None else None
+            rot_id = int(rot_raw) if rot_raw is not None else None
+            model.rigid_bodies.append(RigidBody(
+                nset=rb_nset, elset=rb_elset, ref_node=ref_id, rot_node=rot_id, line=lineno
+            ))
+            i += 1
+            continue
+
+        if key == "MPC":
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if not raw or raw.startswith("**"):
+                    i += 1
+                    continue
+                mpc_line = i + 1
+                parts = [p.strip() for p in raw.split(",") if p.strip()]
+                kind_m = parts[0].upper()
+                nodes_m: List[int] = []
+                for tok in parts[1:]:
+                    try:
+                        v = int(tok)
+                        if v != 0:
+                            nodes_m.append(v)
+                    except ValueError:
+                        pass
+                i += 1
+                while i < len(lines) and not _is_keyword_line(lines[i]):
+                    r2 = lines[i].strip()
+                    if not r2 or r2.startswith("**"):
+                        i += 1
+                        continue
+                    p2 = [p.strip() for p in r2.split(",") if p.strip()]
+                    if p2 and not p2[0].lstrip("+-").isdigit():
+                        break
+                    for tok in p2:
+                        try:
+                            v = int(tok)
+                            if v != 0:
+                                nodes_m.append(v)
+                        except ValueError:
+                            pass
+                    i += 1
+                model.mpcs.append(MPC(kind=kind_m, nodes=nodes_m, line=mpc_line))
+            continue
+
         if key == "STEP":
             current_step = Step()
             current_step.line = lineno
@@ -1193,6 +1412,19 @@ def effective_steps(model: INPModel) -> List[Step]:
         return [int(e) for e in ids]
 
     amps_up = {name.upper(): amp for name, amp in model.amplitudes.items()}
+    eq_state: List[Equation] = []
+    for eq in getattr(model, "equations", []):
+        if not eq.terms:
+            continue
+        t0_node, t0_dof, t0_coef = eq.terms[0]
+        if t0_node.lstrip("+-").isdigit():
+            eq_state.append(Equation(terms=list(eq.terms), line=eq.line))
+        else:
+            ns_key = next((k for k in model.nsets if k.upper() == t0_node.upper()), None)
+            if ns_key is None:
+                raise FCProfileError("L{0}: *EQUATION referencia NSET inexistente '{1}'.".format(eq.line, t0_node))
+            for nid in model.nsets[ns_key]:
+                eq_state.append(Equation(terms=[(str(nid), t0_dof, t0_coef)] + list(eq.terms[1:]), line=eq.line))
     surfs_up = {name.upper(): sf for name, sf in model.surfaces.items()}
 
     def _amp_eval(amp_name: Optional[str], step_period: float, total_time: float) -> Tuple[float, Optional[str]]:
@@ -1356,7 +1588,22 @@ def effective_steps(model: INPModel) -> List[Step]:
             heat_steady=step.heat_steady,
             line=step.line,
         )
+        if getattr(step, "equation_remove_all", False):
+            eq_state = []
+        for rem in getattr(step, "equation_removes", []):
+            rem_nodes: Set[int] = set()
+            if rem.target.lstrip("+-").isdigit():
+                rem_nodes.add(int(rem.target))
+            else:
+                ns_key = next((k for k in model.nsets if k.upper() == rem.target.upper()), None)
+                if ns_key is not None:
+                    rem_nodes.update(model.nsets[ns_key])
+            eq_state = [
+                e for e in eq_state
+                if not (int(e.terms[0][0]) in rem_nodes and rem.dof1 <= e.terms[0][1] <= rem.dof2)
+            ]
         eff.body_loads = eff_body
+        eff.equations = list(eq_state)
         out.append(eff)
     return out
 

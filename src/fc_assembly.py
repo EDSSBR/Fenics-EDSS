@@ -132,10 +132,40 @@ def _geom_dofmap_links(gdmap, cell: int) -> List[int]:
 def inp_node_to_geom(domain, model, atol: float = 1e-9) -> Dict[int, int]:
     """INP node id -> indice de vertice em domain.geometry.x (apos create_mesh).
 
-    create_mesh pode reordenar vertices; o node_map do array de entrada
-    nao e o indice de DOF. Coordenadas duplicadas ou no ausente sao erro.
+    Usa mapeamento topologico exato via domain.geometry.input_global_indices
+    quando disponivel (suporta nos coincidentes em interfaces *EQUATION/*TIE),
+    com fallback geometrico via CoordLookup.
     """
     coords = np.asarray(domain.geometry.x)
+    igi = getattr(domain.geometry, "input_global_indices", None)
+    if igi is not None and len(igi) == coords.shape[0] and model.elements:
+        node_ids = sorted(model.nodes.keys())
+        first_el = next(iter(model.elements.values()))
+        if first_el.type.upper() == "C3D10":
+            node_map = {nid: idx for idx, nid in enumerate(node_ids)}
+            used_idx = sorted({node_map[n] for el in model.elements.values() for n in el.nodes})
+            orig_nids = [node_ids[u] for u in used_idx]
+        else:
+            orig_nids = node_ids
+        in_elements = {n for el in model.elements.values() for n in el.nodes}
+        mapping_igi: Dict[int, int] = {}
+        ok_igi = True
+        for gi, g_idx in enumerate(igi):
+            g_i = int(g_idx)
+            if g_i < 0 or g_i >= len(orig_nids):
+                ok_igi = False
+                break
+            nid = orig_nids[g_i]
+            if nid not in in_elements:
+                continue
+            nd = model.nodes[nid]
+            d = float(np.linalg.norm(coords[gi, :3] - np.array([nd.x, nd.y, nd.z])))
+            if d > 1e-5:
+                ok_igi = False
+                break
+            mapping_igi[int(nid)] = int(gi)
+        if ok_igi and len(mapping_igi) == len(in_elements):
+            return mapping_igi
     lookup = CoordLookup(coords, atol=atol, loose=1e-6)
     mapping: Dict[int, int] = {}
     used: Dict[int, int] = {}

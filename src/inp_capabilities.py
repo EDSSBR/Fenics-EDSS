@@ -29,12 +29,14 @@ class InpRestrictedError(FCProfileError):
 
 # Tipos de elemento implementados (Lagrange P1/Q1/P2 do DOLFINx).
 IMPLEMENTED_ELEMENTS = {"C3D4", "C3D8", "C3D10"}
+SPRING_ELEMENTS = {"SPRINGA", "SPRING1", "SPRING2"}
 
 # Cartoes interpretados pelo solver.
 IMPLEMENTED_KEYWORDS = {
     "NODE", "ELEMENT", "NSET", "ELSET", "SURFACE", "INCLUDE", "HEADING",
     "MATERIAL", "ELASTIC", "DENSITY", "CONDUCTIVITY", "HYPERELASTIC",
     "SOLID SECTION", "BOUNDARY", "CLOAD", "DLOAD", "DSLOAD", "AMPLITUDE",
+    "EQUATION", "SPRING", "RIGID BODY", "MPC",
     "STEP", "STATIC", "HEAT TRANSFER", "END STEP",
     "NODE FILE", "EL FILE", "NODE PRINT", "EL PRINT", "OUTPUT",
 }
@@ -69,6 +71,10 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "DLOAD": {"OP", "AMPLITUDE"},
     "DSLOAD": {"OP", "AMPLITUDE"},
     "AMPLITUDE": {"NAME", "TIME", "SHIFTX", "SHIFTY"},
+    "EQUATION": {"REMOVE", "REMOVE ALL"},
+    "SPRING": {"ELSET"},
+    "RIGID BODY": {"NSET", "ELSET", "REF NODE", "ROT NODE"},
+    "MPC": set(),
     "STEP": {"NLGEOM", "INC"},
     "STATIC": {"NLGEOM"},
     "HEAT TRANSFER": {"STEADY STATE"},
@@ -107,13 +113,13 @@ NOT_IMPLEMENTED_KEYWORDS = {
     "CHANGE CONTACT TYPE", "CHANGE FRICTION", "CHANGE SURFACE BEHAVIOR",
     "CONTACT FILE", "CONTACT OUTPUT", "CONTACT PRINT", "SECTION PRINT",
     "NODE OUTPUT", "ELEMENT OUTPUT",
-    "EQUATION", "MPC", "RIGID BODY", "COUPLING", "DISTRIBUTING", "DISTRIBUTING COUPLING",
+    "COUPLING", "DISTRIBUTING", "DISTRIBUTING COUPLING",
     "KINEMATIC", "CYCLIC SYMMETRY MODEL", "SELECT CYCLIC SYMMETRY MODES",
     "TEMPERATURE", "INITIAL CONDITIONS", "CFLUX", "DFLUX", "FILM", "RADIATE",
     "VIEWFACTOR", "SPECIFIC HEAT", "BASE MOTION",
     "ORIENTATION", "TRANSFORM", "NORMAL", "NODAL THICKNESS",
     "REFINE MESH", "USE REFINED MESH", "INITIAL MESH",
-    "SHELL SECTION", "BEAM SECTION", "MEMBRANE SECTION", "SPRING", "DASHPOT",
+    "SHELL SECTION", "BEAM SECTION", "MEMBRANE SECTION", "DASHPOT",
     "MASS", "RESTART", "CHANGE MATERIAL", "CHANGE SOLID SECTION", "MODEL CHANGE",
     "SUBMODEL", "PRE-TENSION SECTION", "DISTRIBUTION", "USER ELEMENT", "USER SECTION",
     "BOUNDARYF", "CONTROLS", "TIME POINTS", "SUBSTRUCTURE GENERATE",
@@ -309,9 +315,12 @@ def validate_capabilities(model) -> None:
         errors.append("*PHYSICAL CONSTANTS em analise que depende de constantes fisicas nao implementado.")
 
     types = sorted({el.type.upper() for el in model.elements.values()})
+    sp_elems = getattr(model, "spring_elements", {}) or {}
     elem_lines = getattr(model, "element_lines", {}) or {}
-    if not types:
+    if not types and not sp_elems:
         errors.append("O .inp nao tem *ELEMENT.")
+    if not types and sp_elems:
+        errors.append("Malha apenas com molas (sem elementos solidos C3D4/C3D8/C3D10) ainda nao implementada.")
     for t in types:
         if t not in IMPLEMENTED_ELEMENTS:
             ln = elem_lines.get(t)
@@ -447,8 +456,164 @@ def validate_capabilities(model) -> None:
                         )
                     )
 
+    # Validacao da Fase 2: *EQUATION, *SPRING, *RIGID BODY, *MPC (D1)
+    has_nl = any(nl)
+    has_heat = "heat" in kinds
+
+    for mpc in getattr(model, "mpcs", []):
+        if mpc.kind in ("PLANE", "STRAIGHT", "BEAM"):
+            errors.append(
+                "L{0}: *MPC tipo '{1}' e nao linear no CalculiX 2.23 (sec. 7.92) e ativa NLGEOM; "
+                "nao implementado na estatica linear (previsto para Fase 8).".format(mpc.line, mpc.kind)
+            )
+        elif mpc.kind == "MEANROT":
+            errors.append(
+                "L{0}: *MPC tipo 'MEANROT' ainda nao implementado no FenicsEDSS.".format(mpc.line)
+            )
+        else:
+            errors.append(
+                "L{0}: *MPC tipo '{1}' (user/nao linear) nao implementado no FenicsEDSS.".format(mpc.line, mpc.kind)
+            )
+
+    eqs = getattr(model, "equations", [])
+    if eqs:
+        if has_nl:
+            errors.append("*EQUATION com NLGEOM nao implementado (use estatica linear).")
+        if has_heat:
+            errors.append("*EQUATION em passo termico nao implementado (apenas estatica linear).")
+        for eq in eqs:
+            if not eq.terms:
+                errors.append("L{0}: *EQUATION sem termos.".format(eq.line))
+                continue
+            if abs(eq.terms[0][2]) == 0.0:
+                errors.append("L{0}: *EQUATION com coeficiente nulo no 1o termo (DOF dependente).".format(eq.line))
+            for ntok, dof_v, _ in eq.terms:
+                if dof_v not in (1, 2, 3):
+                    errors.append("L{0}: *EQUATION DOF {1} nao implementado (apenas translacoes 1, 2, 3).".format(
+                        eq.line, dof_v))
+                if ntok.lstrip("+-").isdigit():
+                    if int(ntok) not in model.nodes:
+                        errors.append("L{0}: *EQUATION referencia no inexistente {1}.".format(eq.line, ntok))
+                else:
+                    if not any(k.upper() == ntok.upper() for k in model.nsets):
+                        errors.append("L{0}: *EQUATION referencia NSET inexistente '{1}'.".format(eq.line, ntok))
+
+    springs = getattr(model, "springs", [])
+    if sp_elems or springs:
+        if has_nl:
+            errors.append("*SPRING com NLGEOM nao implementado (use estatica linear).")
+        if has_heat:
+            errors.append("*SPRING em passo termico nao implementado.")
+        elsets_up = {k.upper(): v for k, v in model.elsets.items()}
+        covered_sp = set()
+        for sp in springs:
+            if not sp.elset:
+                errors.append("L{0}: *SPRING exige parametro ELSET.".format(sp.line))
+                continue
+            if sp.elset.upper() not in elsets_up:
+                errors.append("L{0}: *SPRING referencia ELSET inexistente '{1}'.".format(sp.line, sp.elset))
+                continue
+            if sp.temp_dependent:
+                errors.append("L{0}: *SPRING dependente de temperatura ({1} linhas ou coluna de temperatura) nao implementado (D10).".format(
+                    sp.line, sp.n_lines))
+            if sp.stiffness is None:
+                errors.append("L{0}: *SPRING sem rigidez linear valida.".format(sp.line))
+            elif sp.stiffness < 0.0:
+                errors.append("L{0}: *SPRING com rigidez negativa ({1}) nao suportada.".format(sp.line, sp.stiffness))
+            eids = elsets_up[sp.elset.upper()]
+            sp_types = set()
+            for eid in eids:
+                if eid not in sp_elems:
+                    errors.append("L{0}: *SPRING ELSET='{1}' contem elemento {2} que nao e mola (SPRINGA/1/2).".format(
+                        sp.line, sp.elset, eid))
+                else:
+                    sp_types.add(sp_elems[eid].type.upper())
+                    covered_sp.add(eid)
+            for st in sp_types:
+                if st == "SPRING1":
+                    if sp.dof1 not in (1, 2, 3) or sp.dof2 is not None:
+                        errors.append("L{0}: *SPRING para SPRING1 exige 1 DOF (1..3) na linha de dados.".format(sp.line))
+                elif st == "SPRING2":
+                    if sp.dof1 not in (1, 2, 3) or sp.dof2 not in (1, 2, 3):
+                        errors.append("L{0}: *SPRING para SPRING2 exige 2 DOFs (1..3) na linha de dados.".format(sp.line))
+                elif st == "SPRINGA":
+                    if sp.dof1 is not None or sp.dof2 is not None:
+                        errors.append("L{0}: *SPRING para SPRINGA nao deve informar DOFs (linha em branco + rigidez real com ponto decimal).".format(sp.line))
+        for eid, sel in sp_elems.items():
+            if eid not in covered_sp:
+                errors.append("Elemento mola {0} ({1}) sem carta *SPRING associada.".format(eid, sel.type))
+            for nid in sel.nodes:
+                if nid not in model.nodes:
+                    errors.append("Elemento mola {0} referencia no inexistente {1}.".format(eid, nid))
+            if sel.type.upper() == "SPRINGA" and len(sel.nodes) == 2 and sel.nodes[0] in model.nodes and sel.nodes[1] in model.nodes:
+                n1, n2 = model.nodes[sel.nodes[0]], model.nodes[sel.nodes[1]]
+                dx, dy, dz = n2.x - n1.x, n2.y - n1.y, n2.z - n1.z
+                if dx*dx + dy*dy + dz*dz <= 1e-24:
+                    errors.append("Elemento SPRINGA {0} tem comprimento nulo (nos {1} e {2} coincidentes).".format(
+                        eid, sel.nodes[0], sel.nodes[1]))
+
+    rbs = getattr(model, "rigid_bodies", [])
+    if rbs:
+        if has_nl:
+            errors.append("*RIGID BODY com NLGEOM nao implementado (rotacoes finitas previstas para Fase 8).")
+        if has_heat:
+            errors.append("*RIGID BODY em passo termico nao implementado.")
+        solid_nodes = {nid for el in model.elements.values() for nid in el.nodes}
+        for rb in rbs:
+            if bool(rb.nset) == bool(rb.elset):
+                errors.append("L{0}: *RIGID BODY exige exatamente um de NSET ou ELSET (mutuamente exclusivos).".format(rb.line))
+            if rb.nset and not any(k.upper() == rb.nset.upper() for k in model.nsets):
+                errors.append("L{0}: *RIGID BODY referencia NSET inexistente '{1}'.".format(rb.line, rb.nset))
+            if rb.elset and not any(k.upper() == rb.elset.upper() for k in model.elsets):
+                errors.append("L{0}: *RIGID BODY referencia ELSET inexistente '{1}'.".format(rb.line, rb.elset))
+            if rb.ref_node is not None and rb.ref_node not in model.nodes:
+                errors.append("L{0}: *RIGID BODY REF NODE={1} nao existe em *NODE.".format(rb.line, rb.ref_node))
+            if rb.rot_node is not None:
+                if rb.rot_node not in model.nodes:
+                    errors.append("L{0}: *RIGID BODY ROT NODE={1} nao existe em *NODE.".format(rb.line, rb.rot_node))
+                elif rb.rot_node in solid_nodes:
+                    errors.append("L{0}: *RIGID BODY ROT NODE={1} pertence a um elemento solido (proibido pelo CCX 2.23 sec. 7.113).".format(
+                        rb.line, rb.rot_node))
+
+    # CCX 2.23 sec. 7.56: o 1o termo de *EQUATION e o DOF dependente.
+    # Ele nao pode ter *BOUNDARY nem ser dependente em outra *EQUATION.
+    if eqs and not errors:
+        from inp_parser import effective_steps
+
+        nsets_up = {k.upper(): v for k, v in model.nsets.items()}
+        first_seen = {}
+        for eq in eqs:
+            tok, dof_v, _ = eq.terms[0]
+            nodes = [int(tok)] if tok.lstrip("+-").isdigit() else nsets_up[tok.upper()]
+            for nid in nodes:
+                dep = (int(nid), int(dof_v))
+                if dep in first_seen:
+                    errors.append(equation_conflict_message(eq.line, dep[0], dep[1], previous_line=first_seen[dep]))
+                else:
+                    first_seen[dep] = eq.line
+
+        reported = set()
+        for idx, eff in enumerate(effective_steps(model), 1):
+            prescribed = {(int(bc.node), int(bc.dof)) for bc in eff.boundary}
+            for eq in eff.equations:
+                nid, dof_v = int(eq.terms[0][0]), int(eq.terms[0][1])
+                dep = (nid, dof_v)
+                if dep in prescribed and (eq.line, dep) not in reported:
+                    reported.add((eq.line, dep))
+                    errors.append(equation_conflict_message(eq.line, nid, dof_v, step_num=idx))
+
     if errors:
         raise InpNotImplementedError("O FenicsEDSS recusou o .inp:\n- " + "\n- ".join(errors))
+
+
+def equation_conflict_message(line: int, node: int, dof: int, previous_line=None, step_num=None) -> str:
+    prefix = "L{0}: *EQUATION no {1}, DOF {2}".format(line, node, dof)
+    if previous_line is not None:
+        return (prefix + " e dependente (1o termo) de mais de uma *EQUATION; "
+                "a anterior esta em L{0}. O CalculiX 2.23 (sec. 7.56) recusa este caso.".format(previous_line))
+    where = " no passo {0}".format(step_num) if step_num is not None else ""
+    return (prefix + " e dependente (1o termo) da equacao e tambem esta prescrito por *BOUNDARY{0}. "
+            "O CalculiX 2.23 (sec. 7.56) nao admite um DOF dependente e prescrito ao mesmo tempo.".format(where))
 
 
 def apply_restrictions(model, restrictions: Dict) -> None:
