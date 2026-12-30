@@ -234,7 +234,7 @@ def _build_free_or_constrained_system(ctx, model, step, K_raw, second_raw, *, al
 
 
 def _compute_participation_and_mass(ctx, M_raw, modes_solid: List[np.ndarray], sys_info: Dict) -> Dict:
-    """Fatores de participacao e massa modal efetiva (X, Y, Z, RX, RY, RZ), como o CCX 2.23."""
+    """Fatores de participacao e massa modal efetiva (X, Y, Z, RX, RY, RZ), como o CCX 2.23 (rotacoes em torno da origem global)."""
     V = ctx.V
     n_solid = ctx.ndofs
     n_nodes_dof = n_solid // 3
@@ -258,14 +258,15 @@ def _compute_participation_and_mass(ctx, M_raw, modes_solid: List[np.ndarray], s
     else:
         x_cm = np.zeros(3, dtype=np.float64)
 
-    # 6 vetores de corpo rigido (X, Y, Z, RX, RY, RZ) em torno do centro de massa
-    # Rotacao infinitesimal: u = omega x (x - x_cm)
-    # RX (1,0,0): u = (0, -(z-zc), +(y-yc))
-    # RY (0,1,0): u = (+(z-zc), 0, -(x-xc))
-    # RZ (0,0,1): u = (-(y-yc), +(x-xc), 0)
-    dx = coords[:, 0] - x_cm[0]
-    dy = coords[:, 1] - x_cm[1]
-    dz = coords[:, 2] - x_cm[2]
+    # 6 vetores de corpo rigido (X, Y, Z, RX, RY, RZ). As rotacoes sao em torno da
+    # ORIGEM GLOBAL, como o effectivemodalmass.f do CalculiX 2.23 (correcao F5, ressalva 2 do Luiz).
+    # Rotacao infinitesimal: u = omega x x
+    # RX (1,0,0): u = (0, -z, +y)
+    # RY (0,1,0): u = (+z, 0, -x)
+    # RZ (0,0,1): u = (-y, +x, 0)
+    dx = coords[:, 0]
+    dy = coords[:, 1]
+    dz = coords[:, 2]
 
     rb_names = ("X", "Y", "Z", "RX", "RY", "RZ")
     R_full = np.zeros((6, n_solid), dtype=np.float64)
@@ -744,35 +745,72 @@ def run_buckle_step(model, step, output_base: str, ctx, solver: str = "lu",
     else:
         eps.setDimensions(nev=nev_clamped, ncv=ncv)
     eps.setTolerances(tol=tol, max_it=1000)
+    # Tentativas do eigensolver (no maximo 4). A troca e o resultado de cada uma vao para o log
+    # e para o manifesto (solver_info.problem = solver efetivamente usado).
+    attempts: List[Dict] = []
+
+    def _ghiep(target: float):
+        e = SLEPc.EPS().create(domain.comm)
+        e.setOperators(sys_info["K_p"], sys_info["B_p"])
+        e.setProblemType(SLEPc.EPS.ProblemType.GHIEP)
+        e.setWhichEigenpairs(SLEPc.EPS.Which.TARGET_MAGNITUDE)
+        e.setTarget(target)
+        st_ = e.getST()
+        st_.setType(SLEPc.ST.Type.SINVERT)
+        ksp_ = st_.getKSP()
+        ksp_.setType(PETSc.KSP.Type.PREONLY)
+        pc_ = ksp_.getPC()
+        pc_.setType(PETSc.PC.Type.LU)
+        pc_.setFactorSolverType("mumps")
+        if nev_clamped >= n_red:
+            e.setType(SLEPc.EPS.Type.LAPACK)
+        else:
+            e.setDimensions(nev=nev_clamped, ncv=ncv)
+        e.setTolerances(tol=tol, max_it=1000)
+        return e
+
+    def _try(e, label: str, ghiep: bool):
+        rec = {"solver": label, "ghiep": ghiep}
+        try:
+            e.solve()
+            rec["n_converged"] = int(e.getConverged())
+            rec["reason"] = int(e.getConvergedReason())
+        except Exception as exc:  # ex.: K_0 semi-definida (modo de ampulheta) -> fatoracao falha
+            rec["n_converged"] = 0
+            rec["error"] = "{0}: {1}".format(type(exc).__name__, exc)
+        attempts.append(rec)
+        return rec
+
     used_ghiep = False
-    try:
-        eps.solve()
-    except Exception:
-        # Fallback para malhas com integracao reduzida (ex.: C3D20R grosseira com
-        # modo de ampulheta tornando K_0 semi-definida): usa GHIEP + SINVERT em 0.
+    solver_label = "GHEP-buckle"
+    rec = _try(eps, "GHEP-buckle (ST=SHIFT, mu=1/lambda)", False)
+    if rec["n_converged"] < 1:
         try:
             eps.destroy()
         except Exception:
             pass
-        used_ghiep = True
-        eps = SLEPc.EPS().create(domain.comm)
-        eps.setOperators(sys_info["K_p"], sys_info["B_p"])
-        eps.setProblemType(SLEPc.EPS.ProblemType.GHIEP)
-        eps.setWhichEigenpairs(SLEPc.EPS.Which.TARGET_MAGNITUDE)
-        eps.setTarget(0.0)
-        st = eps.getST()
-        st.setType(SLEPc.ST.Type.SINVERT)
-        ksp = st.getKSP()
-        ksp.setType(PETSc.KSP.Type.PREONLY)
-        pc = ksp.getPC()
-        pc.setType(PETSc.PC.Type.LU)
-        pc.setFactorSolverType("mumps")
-        if nev_clamped >= n_red:
-            eps.setType(SLEPc.EPS.Type.LAPACK)
-        else:
-            eps.setDimensions(nev=nev_clamped, ncv=ncv)
-        eps.setTolerances(tol=tol, max_it=1000)
-        eps.solve()
+        print("[F5 *BUCKLE] GHEP nao convergiu ({0}); fallback para GHIEP+SINVERT.".format(
+            rec.get("error", "convergiu {0}, razao {1}".format(rec["n_converged"], rec.get("reason")))))
+        for tgt, label in [(0.0, "GHIEP-buckle (ST=SINVERT, alvo 0)")]:
+            used_ghiep = True
+            eps = _ghiep(tgt)
+            rec = _try(eps, label, True)
+            solver_label = label
+            print("[F5 *BUCKLE] tentativa {0}: convergiu {1}{2}".format(
+                label, rec["n_converged"],
+                ", erro " + rec["error"] if "error" in rec else ", razao {0}".format(rec.get("reason"))))
+            if rec["n_converged"] >= 1:
+                break
+    if rec["n_converged"] < 1:
+        try:
+            eps.destroy()
+        except Exception:
+            pass
+        detail = "; ".join("{0}: {1}".format(a_["solver"], a_.get("error", "convergiu {0}, razao {1}".format(
+            a_["n_converged"], a_.get("reason")))) for a_ in attempts)
+        raise FCProfileError(
+            "Passo *BUCKLE: nenhum fator de flambagem convergiu em {0} tentativa(s) do eigensolver [{1}]. "
+            "Resultado recusado (D1); nenhum fator seria gravado.".format(len(attempts), detail))
     nconv = eps.getConverged()
     its = eps.getIterationNumber()
     log_fc_stage("buckle_solve", t0, stages)
@@ -833,8 +871,10 @@ def run_buckle_step(model, step, output_base: str, ctx, solver: str = "lu",
 
     solver_info = {
         "type": "slepc-krylovschur",
-        "problem": "GHEP-buckle",
-        "st": "shift",
+        "problem": solver_label,
+        "fallback_used": bool(used_ghiep),
+        "solver_attempts": attempts,
+        "st": "sinvert" if used_ghiep else "shift",
         "pc": "lu-mumps",
         "iterations": int(its),
         "n_converged": len(modes_info),
