@@ -744,9 +744,8 @@ def validate_capabilities(model) -> None:
                 )
             elif po == "LINEAR":
                 if not si.behavior.values or si.behavior.values[0] <= 0.0:
-                    errors.append(
-                        "L{0}: *SURFACE BEHAVIOR LINEAR exige rigidez K > 0.".format(si.behavior.line)
-                    )
+                    # CCX 2.23 usa K = 50*E com aviso; o padrao e aplicado em fc_contact (com aviso no log).
+                    pass
             elif po == "EXPONENTIAL":
                 if len(si.behavior.values) < 2 or si.behavior.values[0] <= 0.0 or si.behavior.values[1] <= 0.0:
                     errors.append(

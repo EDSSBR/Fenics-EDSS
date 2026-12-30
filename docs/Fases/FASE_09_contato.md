@@ -81,3 +81,17 @@
 - `PRESSURE-OVERCLOSURE=HARD` / `TABULAR` e elementos `*GAP` (GAPUNI).
 - Integração de `*CONTACT PAIR` com `NLGEOM` (após merge da Fase 8 no `dev`).
 - Saídas nativas `*CONTACT PRINT` / `*CONTACT FILE` no formato `.dat`/`.frd`.
+
+---
+
+## 6. Correções após a reprovação do Luiz (30/12/2026)
+
+### Bloqueantes
+1. **CLI com `*CONTACT PAIR` saía com exit 3, sem VTU de U e sem manifesto.** Duas causas: os artefatos de contato (`<base>_contact.json/.csv`) entravam como *string* na lista `extra["artifacts"]`, enquanto `write_run_manifest` espera dicionários com `path` (`ValueError: dictionary update sequence element #0 has length 1`); e `run_contact_static_step` não gravava o VTU de U (`<base>.pvd`), que o manifesto exige. Corrigido: artefatos como dicionários (`field: CONTACT`) e `write_vtk_function` para U, como em `run_linear_static_step`. Novos testes via CLI (`subprocess`) para contato (força, folga geométrica, `*CLEARANCE`, `EXPONENTIAL`), `*TIE` (0023) e `*CLEARANCE` com `DIRECT`, conferindo exit 0, `<base>.pvd`/VTU de U, `run_manifest.json` e a existência de todos os artefatos listados.
+2. **`*STATIC, DIRECT`:** o laço de contato agora respeita `DIRECT`: o incremento é fixo e nunca é cortado; se não convergir em 50 iterações, sai erro explícito com exit 2 (citando a linha do `*STATIC`), `run_status.json` e `run_manifest.json` com `status: failed`. Teste `test_direct_no_cutback_explicit_error`. Observação: no commit `33f1b04`, o caso `*CLEARANCE` 0,005 com `*STATIC, DIRECT` `0.25, 1.0` já dava 4 incrementos aqui (solver `lu`, `cg-gamg` e `auto`), com Fn `[0, 23.809524, 47.619048, 71.428571]`; os 199 incrementos relatados não foram reproduzidos neste worktree. Depois da correção continua com 4 incrementos, agora também pela CLI.
+
+### Não bloqueantes
+3. **`*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR` sem K (ou K <= 0):** deixa de ser recusado; usa o padrão do CCX 2.23 (`surfacebehaviors.f`: `K = 50*E`, E do primeiro material) com aviso no log e em `phase4_warnings`. Teste `test_linear_without_k_uses_ccx_default_50E`.
+4. **Sinal de `*CLEARANCE`:** `VALUE` positivo = folga inicial (separa as superfícies; o contato só ativa depois de fechá-la); `VALUE` negativo = interferência/penetração inicial (contato ativo desde o início). Backlog: saídas `CSTRESS`/`CDISP` (tensões e deslocamentos de contato por nó escravo) ainda não são gravadas nos formatos do CCX; hoje há `<base>_contact.json/.csv` com gap, overclosure, CPRESS e Fn.
+5. **Diferença conhecida — `SMALL SLIDING`:** com `SMALL SLIDING`, o CCX congela o conjunto de nós ativos dentro do incremento (no incremento 2: CCX `0` contra Fenics-EDSS `6940,37`); sem `SMALL SLIDING`, o CCX também dá `6940,372`. O Fenics-EDSS reavalia o conjunto ativo a cada iteração. Registrado sem correção.
+6. **Diferença conhecida — indentador curvo (0,26% em U):** é o CCX que quebra a simetria de espelho do modelo, e `*CONTROLS` não muda isso; o Fenics-EDSS mantém a simetria. Registrado sem correção.

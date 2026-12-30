@@ -439,3 +439,95 @@ def test_phase9_d1_rejections_exit2(tmp_path, case, snippet):
     p.write_text(snippet)
     res = _run_cli(p, tmp_path / f"out_{case}")
     assert res.returncode == 2, f"{case}: esperado exit 2, obtido {res.returncode}\n{res.stdout}\n{res.stderr}"
+
+
+# ---------------------------------------------------------------------------
+# Correções após a validação do Luiz (30/12/2026): CLI, DIRECT e K padrão
+# ---------------------------------------------------------------------------
+
+def _assert_cli_ok(res, out: pathlib.Path, base: str):
+    assert res.returncode == 0, f"exit {res.returncode}\n{res.stdout}\n{res.stderr}"
+    manifest = out / "run_manifest.json"
+    assert manifest.exists(), "run_manifest.json ausente"
+    man = json.loads(manifest.read_text())
+    assert man.get("status", "ok") == "ok"
+    names = [pathlib.Path(a["path"]).name for a in man["artifacts"]]
+    assert f"{base}.pvd" in names, names
+    pvd = out / f"{base}.pvd"
+    assert pvd.exists(), "PVD de U ausente"
+    vtus = list(out.glob(f"{base}_p*.vtu")) + list(out.glob(f"{base}.vtu"))
+    pvtu = list(out.glob(f"{base}*.pvtu"))
+    assert vtus or pvtu or ".vtu" in pvd.read_text(), "VTU de U ausente"
+    for n in names:
+        assert (out / n).exists(), f"artefato do manifesto ausente: {n}"
+    return man
+
+
+@pytest.mark.parametrize("tag,deck", [
+    ("force", _two_blocks_contact_deck(gap=0.0, disp_bc=False)),
+    ("geom", _two_blocks_contact_deck(gap=0.005, disp_bc=True)),
+    ("clear", _two_blocks_contact_deck(gap=0.0, clearance=0.005, disp_bc=True)),
+    ("expon", None),
+])
+def test_cli_contact_pair_exit0_vtu_manifest(tmp_path, tag, deck):
+    """Todo caso com *CONTACT PAIR pela CLI (run_from_inp.py) sai com exit 0, VTU de U e manifesto."""
+    if deck is None:
+        deck = _two_blocks_contact_deck(gap=0.0, disp_bc=False).replace(
+            "PRESSURE-OVERCLOSURE=LINEAR\n100000., 1.e-6, 1.e-6",
+            "PRESSURE-OVERCLOSURE=EXPONENTIAL\n1.e-4, 1.0")
+    p = tmp_path / f"{tag}.inp"
+    p.write_text(deck)
+    out = tmp_path / f"cli_{tag}"
+    man = _assert_cli_ok(_run_cli(p, out), out, f"{tag}_1")
+    names = [pathlib.Path(a["path"]).name for a in man["artifacts"]]
+    assert f"{tag}_1_contact.json" in names and f"{tag}_1_contact.csv" in names
+
+
+def test_cli_tie_exit0_vtu_manifest(tmp_path):
+    """*TIE (0023 beamptied1) pela CLI: exit 0, VTU de U e manifesto."""
+    inp = REPO / "examples" / "0023 - TIE_beamptied1" / "beamptied1.inp"
+    if not inp.exists():
+        pytest.skip("Catalogo 0023 ausente")
+    out = tmp_path / "cli_tie"
+    _assert_cli_ok(_run_cli(inp, out), out, "beamptied1_1")
+
+
+def test_cli_clearance_direct_4_increments(tmp_path):
+    """*CLEARANCE 0.005 com *STATIC, DIRECT 0.25, 1.0 pela CLI: 4 incrementos, Fn [0, 23.8095, 47.6190, 71.4286]."""
+    p = tmp_path / "clear.inp"
+    p.write_text(_two_blocks_contact_deck(gap=0.0, clearance=0.005, disp_bc=True))
+    out = tmp_path / "cli_clear"
+    _assert_cli_ok(_run_cli(p, out), out, "clear_1")
+    c = json.loads((out / "clear_1_contact.json").read_text())
+    assert c["n_increments"] == 4
+    for inc, ref in zip(c["increments"], [0.0, 23.809524, 47.619048, 71.428571]):
+        assert abs(inc["total_contact_force"] - ref) < 1e-4
+
+
+def test_direct_no_cutback_explicit_error(tmp_path):
+    """Com *STATIC, DIRECT o incremento nao e cortado: sem convergencia -> erro explicito (exit 2)."""
+    deck = _two_blocks_contact_deck(gap=0.0, clearance=0.005, disp_bc=False).replace(
+        "*STATIC\n", "*STATIC, DIRECT\n1., 1.\n")
+    p = tmp_path / "nodirect_conv.inp"
+    p.write_text(deck)
+    res = _run_cli(p, tmp_path / "out_direct_fail")
+    assert res.returncode == 2, f"exit {res.returncode}\n{res.stdout}\n{res.stderr}"
+    assert "DIRECT" in (res.stdout + res.stderr)
+    assert "cutback" not in (res.stdout + res.stderr)
+
+
+def test_linear_without_k_uses_ccx_default_50E(tmp_path):
+    """*SURFACE BEHAVIOR LINEAR sem K: padrao do CCX 2.23 K = 50*E, com aviso."""
+    deck = _two_blocks_contact_deck(gap=0.0, disp_bc=False).replace(
+        "*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR\n100000., 1.e-6, 1.e-6\n",
+        "*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR\n")
+    assert "100000." not in deck
+    p = tmp_path / "nok.inp"
+    p.write_text(deck)
+    out = tmp_path / "cli_nok"
+    res = _run_cli(p, out)
+    _assert_cli_ok(res, out, "nok_1")
+    assert "50*E" in res.stdout and "500000" in res.stdout  # E = 10000
+    c = json.loads((out / "nok_1_contact.json").read_text())
+    # Dois blocos em serie: 1/k_total = 2/E + 1/K, K = 50*E = 5e5; F = 100 -> delta_total
+    assert abs(c["increments"][-1]["total_contact_force"] - 100.0) < 1e-6

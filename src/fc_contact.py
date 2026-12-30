@@ -848,6 +848,25 @@ def run_contact_static_step(
     for cp in model.contact_pairs:
         inter = interactions_up[cp.interaction.upper()]
         beh = inter.behavior
+        if beh.pressure_overclosure.upper() == "LINEAR" and (not beh.values or float(beh.values[0]) <= 0.0):
+            # CCX 2.23 (surfacebehaviors.f): K ausente ou <= 0 -> K = 50 * E do primeiro material, com aviso.
+            first_mat = next(iter(model.materials.values()), None)
+            E_ref = float(getattr(first_mat, "E", 0.0) or 0.0) if first_mat is not None else 0.0
+            if E_ref <= 0.0:
+                raise FCProfileError(
+                    "L{0}: *SURFACE BEHAVIOR LINEAR sem K e sem modulo de Young E > 0 para o padrao do CCX "
+                    "(K = 50*E).".format(int(beh.line))
+                )
+            import copy
+            beh = copy.copy(beh)
+            beh.values = [50.0 * E_ref] + list(beh.values[1:] if beh.values else [])
+            w = ("AVISO: L{0}: *SURFACE BEHAVIOR LINEAR sem rigidez K > 0; usado o padrao do CCX 2.23 "
+                 "K = 50*E = {1:.6g} (E = {2:.6g} do material '{3}').".format(
+                     int(beh.line), 50.0 * E_ref, E_ref, first_mat.name))
+            print(w)
+            model.phase4_warnings = getattr(model, "phase4_warnings", [])
+            if w not in model.phase4_warnings:
+                model.phase4_warnings.append(w)
         m_faces = extract_surface_faces(model, cp.master_surface)
         s_nodes = extract_surface_nodes(model, cp.slave_surface)
         s_areas = compute_slave_areas(model, cp.slave_surface)
@@ -900,6 +919,7 @@ def run_contact_static_step(
     dt_min = float(inc_cfg[2]) if len(inc_cfg) >= 3 and inc_cfg[2] > 0 else min(1e-5 * period, dt0 * 1e-3)
     dt_max = float(inc_cfg[3]) if len(inc_cfg) >= 4 and inc_cfg[3] > 0 else period
     t_total_before = float(getattr(step, "start_time", 0.0) or 0.0)
+    direct = bool(getattr(step, "static_direct", False))
 
     boundary = step.boundary if step.boundary is not None else model.boundary
     tnodes = transform_node_map(model) if getattr(model, "transforms", None) else {}
@@ -1072,6 +1092,28 @@ def run_contact_static_step(
                 converged = True
                 break
 
+        if not converged and direct:
+            # *STATIC, DIRECT: incremento fixo; o CCX nao corta o incremento. Falha explicita.
+            _msg = (
+                "L{0}: *STATIC, DIRECT: contato nao convergiu no incremento fixo dt={1:.6g} em t={2:.6g} "
+                "apos 50 iteracoes. Com DIRECT o incremento nao pode ser cortado; reduza o incremento "
+                "inicial no *STATIC ou use *STATIC sem DIRECT. Nao e sucesso.".format(
+                    int(getattr(step, "line", 0) or 0), dt, t_try)
+            )
+            import os
+            from job_io import write_run_manifest
+            write_run_manifest(os.path.dirname(os.path.abspath(output_base)), {
+                "status": "failed",
+                "solver_run": True,
+                "analysis": "static contact",
+                "output_base": os.path.basename(output_base),
+                "error": _msg,
+                "error_class": "FCProfileError",
+                "direct": True,
+                "increments_converged": inc_num,
+                "artifacts": [],
+            })
+            raise FCProfileError(_msg)
         if not converged:
             if dt * 0.5 >= dt_min:
                 dt *= 0.5
@@ -1126,6 +1168,10 @@ def run_contact_static_step(
     uh = fem.Function(V, name="U")
     uh.x.array[:n_solid] = u_cur[:n_solid]
     uh.x.scatter_forward()
+    # VTU de U (como run_linear_static_step / fc_nonlinear): sem isto a CLI falha no manifesto.
+    from job_io import write_vtk_function
+    uh.name = "displacement"
+    write_vtk_function(ctx.domain.comm, uh, output_base, debug=debug)
 
     # Monta b_ext_eff = f_ext - f_c como PETSc Vec para _write_fc_linear_fields
     # Assim K_solid * u - b_ext_eff = K_solid * u + f_c - f_ext = RF exato.
@@ -1167,7 +1213,12 @@ def run_contact_static_step(
     extra["analysis"] = "static"
     extra["contact"] = contact_summary
     extra["solver"] = last_solver_info
-    extra.setdefault("artifacts", []).extend([cjson_path, ccsv_path])
+    extra.setdefault("artifacts", []).extend([
+        {"path": cjson_path, "field": "CONTACT", "location": "json",
+         "note": "historico por incremento e estado final dos nos escravos (gap, overclosure, CPRESS, Fn)"},
+        {"path": ccsv_path, "field": "CONTACT", "location": "csv",
+         "note": "estado final dos nos escravos (gap, overclosure, CPRESS, Fn, active)"},
+    ])
 
     if prev_state is not None:
         prev_state["u"] = uh
