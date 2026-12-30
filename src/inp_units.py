@@ -231,6 +231,13 @@ def convert_model(model, system: str) -> None:
     for mat in model.materials.values():
         if getattr(mat, "has_elastic", False):
             mat.E *= S
+        if getattr(mat, "elastic_constants", None):
+            kind = getattr(mat, "elastic_type", "ISO")
+            if kind == "ENGINEERING CONSTANTS":
+                c = list(mat.elastic_constants)
+                mat.elastic_constants = [v * S for v in c[:3]] + c[3:6] + [v * S for v in c[6:9]]
+            else:
+                mat.elastic_constants = [v * S for v in mat.elastic_constants]
         if getattr(mat, "hyper_c10", None) is not None:
             mat.hyper_c10 *= S
             mat.mu = mat.hyper_c10

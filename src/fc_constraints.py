@@ -34,7 +34,29 @@ def has_linear_constraints(model, step) -> bool:
         return True
     if getattr(step, "equations", None) or getattr(model, "equations", None):
         return True
+    if getattr(model, "transforms", None):
+        tnodes = transform_node_map(model)
+        boundary = step.boundary if step.boundary is not None else model.boundary
+        if any(int(bc.node) in tnodes for bc in boundary):
+            return True
     return False
+
+
+def transform_node_map(model) -> Dict[int, Dict]:
+    """no -> *TRANSFORM efetivo (a ultima transformacao vale, como no CCX)."""
+    out: Dict[int, Dict] = {}
+    nsets_up = {k.upper(): v for k, v in model.nsets.items()}
+    for tr in getattr(model, "transforms", []) or []:
+        for nid in nsets_up.get(tr["nset"].upper(), []):
+            out[int(nid)] = tr
+    return out
+
+
+def transform_axes(tr, xyz) -> np.ndarray:
+    from fc_materials import rect_axes, cyl_axes
+    if tr.get("cylindrical"):
+        return cyl_axes(tr["data"], xyz)
+    return rect_axes(tr["data"])
 
 
 def build_transformation(
@@ -43,6 +65,7 @@ def build_transformation(
     dirichlet: Dict[int, float],
     tol: float = 1e-12,
     equation_info: Optional[List[Tuple[int, int, int]]] = None,
+    eq_rhs: Optional[List[float]] = None,
 ) -> Tuple[sparse.csr_matrix, np.ndarray, List[int]]:
     """Eliminacao algebrica exata de restricoes lineares + Dirichlet."""
     expr: Dict[int, Tuple[Dict[int, float], float]] = {}
@@ -71,7 +94,7 @@ def build_transformation(
                     line_no, nid, dof_v, previous_line=seen_equations[pref_dof]))
             seen_equations[pref_dof] = line_no
         row: Dict[int, float] = {}
-        rhs = 0.0
+        rhs = float(eq_rhs[row_idx]) if eq_rhs is not None and row_idx < len(eq_rhs) else 0.0
         for j, c in row_terms:
             j = int(j)
             c = float(c)
@@ -538,13 +561,23 @@ def solve_static_with_constraints(
     boundary = step.boundary if step.boundary is not None else model.boundary
     dirichlet: Dict[int, float] = {}
     solid_constrained_rows: List[Tuple[int, int, int]] = []
+    tnodes = transform_node_map(model) if getattr(model, "transforms", None) else {}
+    local_rows: List[List[Tuple[int, float]]] = []
+    local_rhs: List[float] = []
     for bc in boundary:
+        if int(bc.node) in tnodes and 1 <= int(bc.dof) <= 3:
+            # Fase 4: *BOUNDARY em no com *TRANSFORM: o DOF e local.
+            R = transform_axes(tnodes[int(bc.node)], coords_of(int(bc.node)))
+            e = R[:, int(bc.dof) - 1]
+            local_rows.append([(dof_of(bc.node, k + 1), float(e[k])) for k in range(3) if abs(e[k]) > 1e-15])
+            local_rhs.append(float(bc.value))
+            continue
         d = dof_of(bc.node, bc.dof)
         dirichlet[d] = float(bc.value)
         if d < n_solid:
             solid_constrained_rows.append((int(bc.node), int(bc.dof - 1), int(d)))
 
-    if not dirichlet and not spring1_ground:
+    if not dirichlet and not spring1_ground and not local_rows:
         raise RuntimeError(
             "Recusado: sistema sem DOFs prescritos (*BOUNDARY) nem molas aterradas (SPRING1). "
             "Ha modos de corpo rigido."
@@ -568,7 +601,14 @@ def solve_static_with_constraints(
             key = (int(eq.terms[0][0]), int(eq.terms[0][1]))
             if key in rb_dep:
                 raise FCProfileError(rigid_body_conflict_message(rb_dep[key], key[0], key[1], "equation", eq_line=int(eq.line)))
-    T, u_0, ind_dofs = build_transformation(n_ext, eq_rows, dirichlet, equation_info=equation_info)
+    rhs_rows = None
+    if local_rows:
+        # linhas locais entram como restricoes do usuario? Nao: tratadas como SPC
+        # locais; anexadas depois das equacoes com rhs proprio.
+        n_eq = len(eq_rows)
+        eq_rows = list(eq_rows) + local_rows
+        rhs_rows = [0.0] * n_eq + local_rhs
+    T, u_0, ind_dofs = build_transformation(n_ext, eq_rows, dirichlet, equation_info=equation_info, eq_rhs=rhs_rows)
     K_red = (T.T @ K_ext @ T).tocsr()
     f_red = T.T @ (f_ext - K_ext @ u_0)
     log_fc_stage("constraints_eliminate", t0, stages)

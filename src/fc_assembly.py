@@ -355,7 +355,23 @@ def apply_cloads(V, b, model, step, profile_fc: bool) -> Dict[str, float]:
     applied = {"Fx": 0.0, "Fy": 0.0, "Fz": 0.0}
     keys = ("Fx", "Fy", "Fz")
     locator = component_dof_locator(V) if (step.loads or profile_fc) else None
-    for cl in step.loads:
+    loads_iter = step.loads
+    if getattr(model, "transforms", None):
+        # Fase 4: *CLOAD em no com *TRANSFORM: componentes no sistema local.
+        from fc_constraints import transform_node_map, transform_axes
+        from inp_parser import ConcentratedLoad
+        tnodes = transform_node_map(model)
+        loads_iter = []
+        for cl in step.loads:
+            if int(cl.node) in tnodes and 1 <= int(cl.dof) <= 3 and cl.node in model.nodes:
+                nd = model.nodes[cl.node]
+                e = transform_axes(tnodes[int(cl.node)], (nd.x, nd.y, nd.z))[:, int(cl.dof) - 1]
+                for k in range(3):
+                    if abs(e[k]) > 0.0:
+                        loads_iter.append(ConcentratedLoad(cl.node, k + 1, float(cl.value) * float(e[k])))
+            else:
+                loads_iter.append(cl)
+    for cl in loads_iter:
         if cl.node not in model.nodes:
             if profile_fc:
                 raise FCProfileError("CLOAD referencia no inexistente: {0}".format(cl.node))
@@ -574,3 +590,23 @@ def check_solution_finite(uh, solver=None) -> None:
             return
         if reason <= 0:
             raise RuntimeError("PETSc KSP nao convergiu (reason={0}).".format(reason))
+
+
+def global_cloads(model, loads):
+    """Fase 4: devolve as cargas concentradas com componentes globais (aplica *TRANSFORM)."""
+    if not getattr(model, "transforms", None):
+        return list(loads)
+    from fc_constraints import transform_node_map, transform_axes
+    from inp_parser import ConcentratedLoad
+    tnodes = transform_node_map(model)
+    out = []
+    for cl in loads:
+        if int(cl.node) in tnodes and 1 <= int(cl.dof) <= 3 and cl.node in model.nodes:
+            nd = model.nodes[cl.node]
+            e = transform_axes(tnodes[int(cl.node)], (nd.x, nd.y, nd.z))[:, int(cl.dof) - 1]
+            for k in range(3):
+                if abs(e[k]) > 0.0:
+                    out.append(ConcentratedLoad(cl.node, k + 1, float(cl.value) * float(e[k])))
+        else:
+            out.append(cl)
+    return out

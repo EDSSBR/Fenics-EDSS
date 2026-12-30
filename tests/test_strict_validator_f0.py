@@ -110,8 +110,13 @@ def test_elastic_dependente_de_temperatura_recusado_duas_linhas(tmp_path):
         "*ELASTIC\n210000., 0.3, 20.\n190000., 0.3, 200.\n",
     ) + "*STEP\n*STATIC\n*CLOAD\n2, 1, 10.\n*END STEP\n"
     model = parse_inp(_write(tmp_path, "etemp2.inp", inp))
+    # Fase 4: sem campo de temperatura o CCX 2.23 usa a primeira temperatura da tabela.
+    validate_capabilities(model)
+    assert any("primeira temperatura" in w for w in model.phase4_warnings)
+    inp_t = inp.replace("*STEP\n", "*INITIAL CONDITIONS, TYPE=TEMPERATURE\n" + "1, 50.\n*STEP\n", 1)
+    model_t = parse_inp(_write(tmp_path, "etemp2t.inp", inp_t))
     with pytest.raises(InpNotImplementedError, match="dependente de temperatura"):
-        validate_capabilities(model)
+        validate_capabilities(model_t)
 
 
 def test_elastic_dependente_de_temperatura_recusado_terceira_coluna(tmp_path):
@@ -120,8 +125,9 @@ def test_elastic_dependente_de_temperatura_recusado_terceira_coluna(tmp_path):
         "*ELASTIC\n210000., 0.3, 25.\n",
     ) + "*STEP\n*STATIC\n*CLOAD\n2, 1, 10.\n*END STEP\n"
     model = parse_inp(_write(tmp_path, "etemp1.inp", inp))
-    with pytest.raises(InpNotImplementedError, match="dependente de temperatura"):
-        validate_capabilities(model)
+    # Fase 4: uma linha com temperatura, sem campo de temperatura: aceito como o CCX.
+    validate_capabilities(model)
+    assert model.materials["MAT"].E == 210000.0 or list(model.materials.values())[0].E == 210000.0
 
 
 # --- Cartas e parametros do deck FreeCAD (avaliacao D1) ---------------------

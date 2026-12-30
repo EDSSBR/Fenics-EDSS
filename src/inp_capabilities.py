@@ -36,7 +36,7 @@ IMPLEMENTED_KEYWORDS = {
     "NODE", "ELEMENT", "NSET", "ELSET", "SURFACE", "INCLUDE", "HEADING",
     "MATERIAL", "ELASTIC", "DENSITY", "CONDUCTIVITY", "HYPERELASTIC",
     "SOLID SECTION", "BOUNDARY", "CLOAD", "DLOAD", "DSLOAD", "AMPLITUDE",
-    "EQUATION", "SPRING", "RIGID BODY", "MPC",
+    "EQUATION", "SPRING", "RIGID BODY", "MPC", "ORIENTATION", "TRANSFORM",
     "STEP", "STATIC", "HEAT TRANSFER", "END STEP",
     "NODE FILE", "EL FILE", "NODE PRINT", "EL PRINT", "OUTPUT",
 }
@@ -65,7 +65,9 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "DENSITY": set(),
     "CONDUCTIVITY": {"TYPE"},
     "HYPERELASTIC": {"NEO HOOKE", "NEO-HOOKE", "NEOHOOKE"},
-    "SOLID SECTION": {"ELSET", "MATERIAL"},
+    "SOLID SECTION": {"ELSET", "MATERIAL", "ORIENTATION"},
+    "ORIENTATION": {"NAME", "SYSTEM"},
+    "TRANSFORM": {"NSET", "TYPE"},
     "BOUNDARY": {"OP", "AMPLITUDE"},
     "CLOAD": {"OP", "AMPLITUDE"},
     "DLOAD": {"OP", "AMPLITUDE"},
@@ -117,7 +119,7 @@ NOT_IMPLEMENTED_KEYWORDS = {
     "KINEMATIC", "CYCLIC SYMMETRY MODEL", "SELECT CYCLIC SYMMETRY MODES",
     "TEMPERATURE", "INITIAL CONDITIONS", "CFLUX", "DFLUX", "FILM", "RADIATE",
     "VIEWFACTOR", "SPECIFIC HEAT", "BASE MOTION",
-    "ORIENTATION", "TRANSFORM", "NORMAL", "NODAL THICKNESS",
+    "NORMAL", "NODAL THICKNESS",
     "REFINE MESH", "USE REFINED MESH", "INITIAL MESH",
     "SHELL SECTION", "BEAM SECTION", "MEMBRANE SECTION", "DASHPOT",
     "MASS", "RESTART", "CHANGE MATERIAL", "CHANGE SOLID SECTION", "MODEL CHANGE",
@@ -244,8 +246,16 @@ def validate_capabilities(model) -> None:
                     )
                 )
                 continue
-            if key == "ELASTIC" and pname_u == "TYPE" and pval_u not in ("ISO", "ISOTROPIC"):
-                errors.append("L{0}: *ELASTIC, TYPE={1} nao implementado (so isotropico).".format(
+            if key == "ELASTIC" and pname_u == "TYPE" and pval_u not in (
+                    "ISO", "ISOTROPIC", "ORTHO", "ORTHOTROPIC", "ENGINEERING CONSTANTS", "ANISO", "ANISOTROPIC"):
+                errors.append("L{0}: *ELASTIC, TYPE={1} nao implementado (tipos aceitos: ISO, ORTHO, "
+                              "ENGINEERING CONSTANTS, ANISO).".format(lineno, pval.strip()))
+            elif key == "ORIENTATION" and pname_u == "SYSTEM" and not (
+                    pval_u.startswith("R") or pval_u.startswith("C")):
+                errors.append("L{0}: *ORIENTATION, SYSTEM={1} nao implementado (so RECTANGULAR ou CYLINDRICAL).".format(
+                    lineno, pval.strip()))
+            elif key == "TRANSFORM" and pname_u == "TYPE" and pval_u not in ("R", "C"):
+                errors.append("L{0}: *TRANSFORM, TYPE={1} nao implementado (so R ou C).".format(
                     lineno, pval.strip()))
             elif key == "CONDUCTIVITY" and pname_u == "TYPE" and pval_u not in ("ISO", "ISOTROPIC"):
                 errors.append("L{0}: *CONDUCTIVITY, TYPE={1} nao implementado (so isotropica).".format(
@@ -332,9 +342,20 @@ def validate_capabilities(model) -> None:
 
     for mat in model.materials.values():
         if getattr(mat, "elastic_temp_dependent", False):
-            errors.append("L{0}: *ELASTIC do material {1} dependente de temperatura ({2} linhas de dados "
-                          "ou coluna de temperatura) nao implementado; informe propriedades constantes (D10).".format(
-                              mat.elastic_line, mat.name, mat.elastic_n_lines))
+            # Fase 4: sem campo de temperatura (*TEMPERATURE / *INITIAL CONDITIONS), o CCX 2.23
+            # usa as constantes da primeira temperatura da tabela (medido em 30/12/2026).
+            # Com campo de temperatura, a interpolacao fica para a Fase 6.
+            if _deck_has_temperature_field(model):
+                errors.append("L{0}: *ELASTIC do material {1} dependente de temperatura com campo de temperatura "
+                              "(*TEMPERATURE/*INITIAL CONDITIONS) nao implementado (Fase 6).".format(
+                                  mat.elastic_line, mat.name))
+            else:
+                model.phase4_warnings = getattr(model, "phase4_warnings", [])
+                w = ("AVISO: *ELASTIC do material {0} (L{1}) dependente de temperatura, sem *TEMPERATURE/"
+                     "*INITIAL CONDITIONS; como o CCX 2.23, usando as constantes da primeira temperatura "
+                     "da tabela.".format(mat.name, mat.elastic_line))
+                if w not in model.phase4_warnings:
+                    model.phase4_warnings.append(w)
         if getattr(mat, "density_temp_dependent", False):
             errors.append("L{0}: *DENSITY do material {1} dependente de temperatura ({2} linhas de dados "
                           "ou coluna de temperatura) nao implementado; informe uma densidade constante.".format(
@@ -602,6 +623,27 @@ def validate_capabilities(model) -> None:
                     reported.add((eq.line, dep))
                     errors.append(equation_conflict_message(eq.line, nid, dof_v, step_num=idx))
 
+    # Fase 4: orientacoes e transformacoes
+    for name, ori in getattr(model, "orientations", {}).items():
+        if len(ori["data"]) < 6:
+            errors.append("L{0}: *ORIENTATION, NAME={1} com menos de 6 coordenadas.".format(ori["line"], name))
+        if ori.get("rotation_on_cylindrical"):
+            errors.append("L{0}: *ORIENTATION cilindrica com rotacao adicional nao permitida pelo CCX.".format(ori["line"]))
+        if any(ori["data"][:1]) is None:
+            pass
+    for elset, oname in getattr(model, "section_orientations", {}).items():
+        if oname.upper() not in getattr(model, "orientations", {}):
+            errors.append("*SOLID SECTION, ELSET={0}, ORIENTATION={1}: orientacao nao definida.".format(elset, oname))
+    for tr in getattr(model, "transforms", []):
+        if len(tr["data"]) < 6:
+            errors.append("L{0}: *TRANSFORM com menos de 6 coordenadas.".format(tr["line"]))
+        if not tr["nset"] or not any(k.upper() == tr["nset"].upper() for k in model.nsets):
+            errors.append("L{0}: *TRANSFORM referencia NSET inexistente '{1}'.".format(tr["line"], tr["nset"]))
+    aniso = [m for m in model.materials.values()
+             if getattr(m, "elastic_type", "ISO") not in ("ISO", "ISOTROPIC")]
+    if aniso and (getattr(model, "hyperelastic", False) or any(nlgeom_by_step(model))):
+        errors.append("*ELASTIC ortotropico/anisotropico com NLGEOM nao implementado (Fase 4 cobre estatica linear).")
+
     # Pendencia F2: CCX 2.23 trata os 3 DOFs de cada no de um *RIGID BODY como
     # dependentes de MPC. *BOUNDARY nesse no/DOF -> "*ERROR in cascade ... dependent
     # side of a MPC and a SPC"; *EQUATION com esse DOF como 1o termo -> "*ERROR reading
@@ -704,3 +746,14 @@ def ignored_items(model) -> List[Dict]:
         if key in IGNORED_KEYWORDS:
             out.append({"keyword": key, "reason": IGNORED_KEYWORDS[key], "line": lineno, "detail": header.strip()})
     return out
+
+
+def _deck_has_temperature_field(model) -> bool:
+    rec = getattr(model, "fc_record", None)
+    if rec is None:
+        return False
+    for _ln, header in rec.keywords:
+        k = normalize_keyword(header)
+        if k in ("TEMPERATURE", "INITIAL CONDITIONS"):
+            return True
+    return False

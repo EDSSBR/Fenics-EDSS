@@ -18,8 +18,8 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*ELSET` | parcial | existente | 0002 - Beam_dload |
 | `*SURFACE` | suportada (`ELEMENT` e `NODE`, extensível) | 1 (concluída) | 0013 - SURFACE_oneel20df2 |
 | `*INCLUDE` | suportada (`INPUT=`, relativo e aninhado) | 1 (concluída) | 0016 - INCLUDE_opt3 |
-| `*ORIENTATION` | recusada | 4 | 0028 - ORIENTATION_c3d6 |
-| `*TRANSFORM` | recusada | 4 | 0029 - TRANSFORM_beamptrans |
+| `*ORIENTATION` | parcial (retangular e cilíndrica, com rotação adicional; por `*DISTRIBUTION` e `DEFINITION=` recusadas) | 4 | 0028 - ORIENTATION_c3d6 |
+| `*TRANSFORM` | implementada (TYPE=R e TYPE=C, estática linear) | 4 | 0029 - TRANSFORM_beamptrans |
 | `*DISTRIBUTION` | recusada | 4 | 0030 - DISTRIBUTION_beampo4 |
 | `*NORMAL` | recusada | 10 | 0069 - NORMAL_shellnor |
 | `*NODAL THICKNESS` | recusada | 10 | 0066 - SHELL_SECTION_shell1 |
@@ -29,7 +29,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
 | `*MATERIAL` | suportada/parcial | existente | 0001 - Beam_2elem |
-| `*ELASTIC` | parcial (só isotrópico) | existente; anisotrópico em 4 | 0031 - ELASTIC_ANISO_aniso |
+| `*ELASTIC` | parcial (isotrópico, ORTHO, ENGINEERING CONSTANTS e ANISO; tabela de temperatura sem campo de temperatura usa a primeira temperatura, como o CCX) | existente; anisotrópico em 4 | 0031 - ELASTIC_ANISO_aniso |
 | `*HYPERELASTIC` | parcial (só NEO HOOKE) | existente; Ogden em 8 | 0003 - Beam_hyper; Ogden: 0052 - HYPERELASTIC_OGDEN_beamog |
 | `*DENSITY` | suportada (constante; D7 água se ausente; tabela T recusada) | 0 (concluída) | 0011 - DENSITY_achtelg |
 | `*EXPANSION` | condicional (D1: aceita só sem física térmica; recusada com térmica) | 0 / 6 | 0033 - EXPANSION_beam8t |

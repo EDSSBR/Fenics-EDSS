@@ -49,6 +49,7 @@ from fc_profile import (
     PARSE_NOT_SOLVED_BANNER,
 )
 from fc_assembly import (
+    global_cloads,
     apply_cloads,
     check_solution_finite,
     collect_constrained_dofs,
@@ -258,6 +259,80 @@ class StaticContext:
 
         self.epsilon = epsilon
         self.sigma = sigma
+
+        # Fase 4: materiais ortotropicos/anisotropicos e *ORIENTATION.
+        from fc_materials import material_tensor_local, rotate_tensor, rect_axes, cyl_axes
+        sec_or = {k.upper(): v.upper() for k, v in getattr(model, "section_orientations", {}).items()}
+        elsets_up = {k.upper(): [int(e) for e in v] for k, v in model.elsets.items()}
+        orient_by_eid = {}
+        for sname, oname in sec_or.items():
+            for eid in elsets_up.get(sname, []):
+                orient_by_eid[eid] = oname
+        needs_tensor = any(
+            getattr(m, "elastic_type", "ISO") not in ("ISO", "ISOTROPIC") for m in mats.values()
+        )
+        if needs_tensor:
+            QT = fem.functionspace(domain, ("DG", 0, (3, 3, 3, 3)))
+            C_func = fem.Function(QT)
+            arr = C_func.x.array.reshape(-1, 81)
+            cyl_eids = []
+            for eid, mat in mats.items():
+                if mat.hyperelastic:
+                    continue
+                C_loc = material_tensor_local(mat)
+                oname = orient_by_eid.get(eid)
+                ori = getattr(model, "orientations", {}).get(oname) if oname else None
+                if ori is not None and ori.get("cylindrical"):
+                    cyl_eids.append(eid)
+                    Cg = C_loc  # replaced below by spatially varying expression
+                elif ori is not None:
+                    Cg = rotate_tensor(C_loc, rect_axes(ori["data"]))
+                else:
+                    Cg = C_loc
+                arr[self.eid_to_cell[eid], :] = Cg.reshape(81)
+            C_func.x.scatter_forward()
+            Ct = C_func
+            if cyl_eids:
+                # orientacao cilindrica: eixos variam no espaco; monta C(x) em UFL
+                x = ufl.SpatialCoordinate(domain)
+                pieces = []
+                QI = fem.functionspace(domain, ("DG", 0))
+                for eid in cyl_eids:
+                    ori = model.orientations[orient_by_eid[eid]]
+                    a = ori["data"]
+                    ax = [a[3] - a[0], a[4] - a[1], a[5] - a[2]]
+                    nax = sum(v * v for v in ax) ** 0.5
+                    e3 = [v / nax for v in ax]
+                    d = [x[k] - a[k] for k in range(3)]
+                    proj = sum(d[k] * e3[k] for k in range(3))
+                    r = [d[k] - proj * e3[k] for k in range(3)]
+                    nr = ufl.sqrt(sum(r[k] * r[k] for k in range(3)))
+                    e1 = [r[k] / nr for k in range(3)]
+                    e2 = [e3[(k + 1) % 3] * e1[(k + 2) % 3] - e3[(k + 2) % 3] * e1[(k + 1) % 3] for k in range(3)]
+                    Rm = [[e1[i], e2[i], e3[i]] for i in range(3)]
+                    C_loc = material_tensor_local(mats[eid])
+                    Cg = [[[[sum(Rm[i][p] * Rm[j][q] * Rm[k][r] * Rm[l][s] * C_loc[p, q, r, s]
+                                  for p in range(3) for q in range(3) for r in range(3) for s in range(3))
+                             for l in range(3)] for k in range(3)] for j in range(3)] for i in range(3)]
+                    ind = fem.Function(QI)
+                    ind.x.array[:] = 0.0
+                    ind.x.array[self.eid_to_cell[eid]] = 1.0
+                    pieces.append((ind, Cg))
+                def C_at(i, j, k, l):
+                    expr = Ct[i, j, k, l]
+                    for ind, Cg in pieces:
+                        expr = expr + ind * (Cg[i][j][k][l] - Ct[i, j, k, l])
+                    return expr
+            else:
+                def C_at(i, j, k, l):
+                    return Ct[i, j, k, l]
+
+            def sigma_aniso(u):
+                eps = epsilon(u)
+                return ufl.as_tensor([[sum(C_at(i, j, k, l) * eps[k, l] for k in range(3) for l in range(3))
+                                       for j in range(3)] for i in range(3)])
+            self.sigma = sigma_aniso
+            sigma = sigma_aniso
         u = ufl.TrialFunction(self.V)
         self.v = ufl.TestFunction(self.V)
         self.dx = element_dx(domain, self.etype)
@@ -346,7 +421,7 @@ def run_linear_static_step(model, step, output_base: str, debug: int = 0, profil
     write_vtk_function(domain.comm, uh, output_base, debug=debug)
     fields = _write_fc_linear_fields(
         domain, uh, ctx.v, ctx.sigma, ctx.epsilon, f_ext, ctx.a_form, model, output_base, debug,
-        constrained_rows=constrained_rows, applied=applied, loads=step.loads, ctx=ctx,
+        constrained_rows=constrained_rows, applied=applied, loads=global_cloads(model, step.loads), ctx=ctx,
     )
     fields["solver_info"] = solver_info
     extra = fields
@@ -401,6 +476,8 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
 
     model = parse_inp(inp_path, debug=debug, profile=profile)
     validate_capabilities(model)
+    for _w in getattr(model, "phase4_warnings", []):
+        print(_w)
     apply_restrictions(model, restrictions)
     # D8: unidades. Sem indicacao explicita assume mm-N-t-s; indicacao de outro
     # sistema converte a entrada; indicacao ambigua/parcial e erro explicito.

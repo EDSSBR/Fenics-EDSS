@@ -69,6 +69,13 @@ class Material:
     elastic_line: int = 0
     elastic_n_lines: int = 0
     elastic_temp_dependent: bool = False
+    # Fase 4: tipo de *ELASTIC (ISO, ORTHO, ORTHOTROPIC, ENGINEERING CONSTANTS,
+    # ANISO, ANISOTROPIC), constantes da primeira temperatura e tabela completa
+    # [(T ou None, constantes)] quando ha mais de uma temperatura.
+    elastic_type: str = "ISO"
+    elastic_constants: List[float] = field(default_factory=list)
+    elastic_table: List[Tuple[Optional[float], List[float]]] = field(default_factory=list)
+    elastic_type_line: int = 0
     has_conductivity: bool = False
     # *DENSITY: valor (None = nao informado), linha do cartao, linhas de dados e
     # se ha dependencia de temperatura (mais de uma linha ou coluna de temperatura).
@@ -247,6 +254,11 @@ class INPModel:
     equations: List[Equation] = field(default_factory=list)
     rigid_bodies: List[RigidBody] = field(default_factory=list)
     mpcs: List[MPC] = field(default_factory=list)
+    # Fase 4: *ORIENTATION (nome -> dict), *SOLID SECTION ORIENTATION= (elset -> nome),
+    # *TRANSFORM (lista, a ultima vale para cada no).
+    orientations: Dict[str, Dict] = field(default_factory=dict)
+    section_orientations: Dict[str, str] = field(default_factory=dict)
+    transforms: List[Dict] = field(default_factory=list)
 
 
 
@@ -586,27 +598,71 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
         if key == "ELASTIC" and current_material:
             mat = model.materials[current_material]
             mat.elastic_line = lineno
+            etype = (_param_val(line, "TYPE") or "ISO").upper()
+            etype = " ".join(etype.split())
+            mat.elastic_type = etype
+            mat.elastic_type_line = lineno
             i += 1
             rows = []
             while i < len(lines) and not _is_keyword_line(lines[i]):
-                s = lines[i].strip()
-                if s and not s.startswith("**"):
-                    rows.append((i + 1, s))
+                s_ = lines[i].strip()
+                if s_ and not s_.startswith("**"):
+                    rows.append((i + 1, s_))
                 i += 1
             mat.elastic_n_lines += len(rows)
-            if rows:
-                ln, d = rows[0]
-                parts = [x.strip() for x in d.split(",")]
-                if len(parts) >= 2:
+            vals: List[float] = []
+            bad = None
+            for ln, d in rows:
+                for x in d.split(","):
+                    x = x.strip()
+                    if not x:
+                        continue
                     try:
+                        vals.append(float(x))
+                    except ValueError:
+                        bad = (ln, d)
+            if bad is not None:
+                raise FCProfileError("L{0}: *ELASTIC com valor invalido: {1}".format(bad[0], bad[1]))
+            if etype in ("ISO", "ISOTROPIC"):
+                if rows:
+                    ln, d = rows[0]
+                    parts = [x.strip() for x in d.split(",")]
+                    if len(parts) >= 2:
                         mat.E = float(parts[0])
                         mat.nu = float(parts[1])
                         mat.has_elastic = True
-                    except ValueError as exc:
-                        raise FCProfileError("L{0}: *ELASTIC com valor invalido: {1}".format(ln, d)) from exc
-                if len([x for x in parts[2:] if x]) > 0:
+                    if len([x for x in parts[2:] if x]) > 0:
+                        mat.elastic_temp_dependent = True
+                if len(rows) > 1:
                     mat.elastic_temp_dependent = True
-            if len(rows) > 1:
+                continue
+            # Ortotropico / constantes de engenharia / anisotropico (Fase 4).
+            nconst = 21 if etype in ("ANISO", "ANISOTROPIC") else 9
+            table = []
+            k = 0
+            while k < len(vals):
+                consts = vals[k:k + nconst]
+                if len(consts) < nconst:
+                    raise FCProfileError(
+                        "L{0}: *ELASTIC, TYPE={1} incompleto: esperadas {2} constantes, lidas {3}.".format(
+                            lineno, etype, nconst, len(consts)))
+                k += nconst
+                temp = None
+                # temperatura opcional: se o proximo valor inicia novo conjunto so se
+                # restarem mais que nconst valores; um unico valor restante e a temperatura.
+                if k < len(vals) and (len(vals) - k) <= 1:
+                    temp = vals[k]
+                    k += 1
+                elif k < len(vals) and (len(vals) - k) > nconst:
+                    temp = vals[k]
+                    k += 1
+                table.append((temp, consts))
+            if not table:
+                raise FCProfileError("L{0}: *ELASTIC, TYPE={1} sem dados.".format(lineno, etype))
+            mat.elastic_table = table
+            mat.elastic_constants = list(table[0][1])
+            mat.has_elastic = True
+            if len(table) > 1 or table[0][0] is not None:
                 mat.elastic_temp_dependent = True
             continue
 
@@ -679,11 +735,60 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 i += 1
             continue
 
+        if key in ("ORIENTATION", "TRANSFORM"):
+            i += 1
+            data: List[str] = []
+            data_lines: List[int] = []
+            extra: List[str] = []
+            first = True
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                s_ = lines[i].strip()
+                if s_ and not s_.startswith("**"):
+                    if first:
+                        data.extend([x.strip() for x in s_.split(",")])
+                        data_lines.append(i + 1)
+                        first = False
+                    else:
+                        extra.extend([x.strip() for x in s_.split(",")])
+                i += 1
+            try:
+                nums = [float(x) for x in data if x]
+            except ValueError:
+                raise FCProfileError(
+                    "L{0}: *{1} com definicao por *DISTRIBUTION ('{2}') nao implementado no FenicsEDSS.".format(
+                        lineno, key, ", ".join(data)))
+            rec = {"line": lineno, "data": nums, "extra": extra, "header": line.strip()}
+            if key == "ORIENTATION":
+                name = _param_val(line, "NAME") or ""
+                system = (_param_val(line, "SYSTEM") or "RECTANGULAR").upper()
+                rec.update({"name": name, "cylindrical": system.startswith("C")})
+                if extra:
+                    try:
+                        axis = int(float(extra[0]))
+                        angle = float(extra[1])
+                    except (ValueError, IndexError):
+                        raise FCProfileError("L{0}: *ORIENTATION com 2a linha invalida.".format(lineno))
+                    if not rec["cylindrical"]:
+                        from fc_materials import apply_orientation_rotation
+                        rec["data"] = apply_orientation_rotation(nums, axis, angle)
+                    else:
+                        rec["rotation_on_cylindrical"] = True
+                model.orientations[name.upper()] = rec
+            else:
+                nset = _param_val(line, "NSET") or ""
+                typ = (_param_val(line, "TYPE") or "R").upper()
+                rec.update({"nset": nset, "cylindrical": typ.startswith("C")})
+                model.transforms.append(rec)
+            continue
+
         if key == "SOLID SECTION":
             match_elset = re.search(r"ELSET\s*=\s*(\w+)", line, flags=re.IGNORECASE)
             match_mat = re.search(r"MATERIAL\s*=\s*(\w+)", line, flags=re.IGNORECASE)
             if match_elset and match_mat:
                 model.solid_sections[match_elset.group(1)] = match_mat.group(1)
+                ori_ss = _param_val(line, "ORIENTATION")
+                if ori_ss:
+                    model.section_orientations[match_elset.group(1)] = ori_ss
             i += 1
             continue
 
@@ -1374,6 +1479,9 @@ def materials_by_element_strict(model: INPModel, need: str) -> Dict[int, Materia
         elif need in ("elastic", "mechanical"):
             if not mat.has_elastic:
                 errors.append("Material {0} sem *ELASTIC".format(mat.name))
+            elif getattr(mat, "elastic_type", "ISO") not in ("ISO", "ISOTROPIC"):
+                if len(getattr(mat, "elastic_constants", [])) not in (9, 21):
+                    errors.append("Material {0} com *ELASTIC, TYPE={1} invalido".format(mat.name, mat.elastic_type))
             elif not (mat.E > 0) or not (-1.0 < mat.nu < 0.5):
                 errors.append("Material {0} com *ELASTIC invalido (E={1}, nu={2})".format(mat.name, mat.E, mat.nu))
         elif need == "conductivity":
