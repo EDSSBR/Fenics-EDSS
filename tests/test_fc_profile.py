@@ -124,10 +124,11 @@ def test_fc_ignora_metadados_explicitos(tmp_path):
     keys = {item.keyword for item in model.fc_record.ignored}
     assert "PHYSICAL CONSTANTS" in keys
     assert "EXPANSION" in keys
-    assert "DENSITY" in keys
+    # *DENSITY e lido (MDF-13, 30/12/2026): nao e mais ignorado com registro.
+    assert "DENSITY" not in keys
     assert any(item.keyword == "STEP" for item in model.fc_record.ignored)
-    dens = next(item for item in model.fc_record.ignored if item.keyword == "DENSITY")
-    assert "nao entra na formulacao" in dens.reason
+    assert model.materials["Aco"].density == 2.7e-09 if "Aco" in model.materials else \
+        any(m.density == 2.7e-09 for m in model.materials.values())
 
 
 def test_fc_aceita_el_print(tmp_path):

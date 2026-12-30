@@ -171,8 +171,7 @@ def test_dload_todas_as_faces_bate_com_calculix(tmp_path, name):
     "linha,erro,frag",
     [
         ("1, P4, 1.0\n", InpNotImplementedError, "face interna"),
-        ("Eall, GRAV, 9810., 0., 0., -1.\n", InpNotImplementedError, "GRAV nao implementado"),
-        ("Eall, CENTRIF, 1.0, 0., 0., 0., 1., 0., 0.\n", InpNotImplementedError, "CENTRIF nao implementado"),
+        ("Eall, BX, 1.0\n", InpNotImplementedError, "BX nao implementado"),
         ("2, P7, 1.0\n", InpNotImplementedError, "P7 nao implementado"),
         ("Nada, P1, 1.0\n", FCProfileError, "ELSET inexistente"),
         ("99, P1, 1.0\n", FCProfileError, "elemento inexistente"),

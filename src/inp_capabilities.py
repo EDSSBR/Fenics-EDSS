@@ -32,6 +32,7 @@ IMPLEMENTED_ELEMENTS = {"C3D4", "C3D8", "C3D10"}
 
 # Cartoes interpretados pelo solver.
 IMPLEMENTED_KEYWORDS = {
+    "DENSITY",
     "NODE", "ELEMENT", "NSET", "ELSET", "MATERIAL", "ELASTIC", "CONDUCTIVITY",
     "SOLID SECTION", "BOUNDARY", "CLOAD", "DLOAD", "STEP", "STATIC", "HYPERELASTIC",
     "HEAT TRANSFER", "END STEP", "NODE FILE", "EL FILE", "NODE PRINT",
@@ -44,7 +45,6 @@ IMPLEMENTED_KEYWORDS = {
 IGNORED_KEYWORDS = {
     "HEADING": "titulo, sem efeito no calculo",
     "PHYSICAL CONSTANTS": "constantes fisicas nao usadas em estatica linear/termica estacionaria",
-    "DENSITY": "massa nao entra em estatica linear sem carga de corpo (GRAV/CENTRIF nao implementados)",
     "EXPANSION": "sem temperatura no passo mecanico, a dilatacao nao entra na formulacao",
 }
 
@@ -91,6 +91,7 @@ def nlgeom_by_step(model) -> List[bool]:
 
 # Tipos de *DLOAD implementados: pressao uniforme nas faces P1..P6.
 DLOAD_PRESSURE_FACES = {"P1", "P2", "P3", "P4", "P5", "P6"}
+DLOAD_BODY_TYPES = {"GRAV", "CENTRIF"}
 
 RESTRICTION_KEYS = ("element_types", "max_steps", "blocked_keywords")
 
@@ -192,6 +193,15 @@ def validate_capabilities(model) -> None:
         errors.append("Malha com tipos de elemento misturados nao implementada: {0}.".format(types))
 
     for mat in model.materials.values():
+        if getattr(mat, "density_temp_dependent", False):
+            errors.append("L{0}: *DENSITY do material {1} dependente de temperatura ({2} linhas de dados "
+                          "ou coluna de temperatura) nao implementado; informe uma densidade constante.".format(
+                              mat.density_line, mat.name, mat.density_n_lines))
+        if getattr(mat, "density_params", None):
+            errors.append("L{0}: parametro de *DENSITY do material {1} nao implementado: {2}".format(
+                mat.density_line, mat.name, mat.density_params))
+        if getattr(mat, "density_line", 0) and mat.density is None:
+            errors.append("L{0}: *DENSITY do material {1} sem linha de dados.".format(mat.density_line, mat.name))
         if getattr(mat, "hyperelastic", False) and getattr(mat, "hyper_n_lines", 0) > 1:
             errors.append("L{0}: *HYPERELASTIC do material {1} com {2} linhas (dependente de temperatura) "
                           "nao implementado.".format(mat.hyper_line, mat.name, mat.hyper_n_lines))
@@ -209,6 +219,9 @@ def validate_capabilities(model) -> None:
         if is_nl and step.dloads:
             errors.append("Passo {0}: *DLOAD com NLGEOM nao implementado (no CalculiX a pressao "
                           "acompanha a deformacao, carga seguidora).".format(n))
+        if is_nl and getattr(step, "body_loads", None):
+            errors.append("Passo {0}: *DLOAD GRAV/CENTRIF com NLGEOM nao implementado (no CalculiX a "
+                          "forca centrifuga usa a configuracao deformada).".format(n))
         if is_nl and step.analysis_type == "heat":
             errors.append("Passo {0}: NLGEOM em passo termico nao implementado.".format(n))
 
@@ -222,6 +235,8 @@ def validate_capabilities(model) -> None:
             if dl.face not in DLOAD_PRESSURE_FACES:
                 errors.append("Passo {0}: *DLOAD tipo {1} nao implementado (so pressao P1..P6).".format(
                     n, dl.face))
+        if step.analysis_type == "heat" and getattr(step, "body_loads", None):
+            errors.append("Passo {0}: *DLOAD GRAV/CENTRIF em passo termico nao implementado.".format(n))
         if step.analysis_type == "heat" and (step.loads or step.dloads):
             errors.append("Passo {0}: carga mecanica em passo termico nao implementada.".format(n))
 

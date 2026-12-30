@@ -66,6 +66,13 @@ class Material:
     hyper_line: int = 0
     has_elastic: bool = False
     has_conductivity: bool = False
+    # *DENSITY: valor (None = nao informado), linha do cartao, linhas de dados e
+    # se ha dependencia de temperatura (mais de uma linha ou coluna de temperatura).
+    density: Optional[float] = None
+    density_line: int = 0
+    density_n_lines: int = 0
+    density_temp_dependent: bool = False
+    density_params: Optional[str] = None
 
 
 @dataclass
@@ -90,9 +97,27 @@ class SurfaceLoad:
 
 
 @dataclass
+class BodyLoad:
+    """*DLOAD GRAV ou CENTRIF (carga de corpo do CalculiX).
+
+    GRAV: magnitude e direcao (normalizada como o ccx). CENTRIF: omega^2, ponto
+    no eixo e direcao do eixo (normalizada como o ccx). 'target' e o ELSET ou
+    o id do elemento como escrito; 'elements' e a lista expandida.
+    """
+    target: str
+    kind: str
+    magnitude: float
+    direction: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    point: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    elements: List[int] = field(default_factory=list)
+    line: int = 0
+
+
+@dataclass
 class Step:
     loads: List[ConcentratedLoad] = field(default_factory=list)
     dloads: List[SurfaceLoad] = field(default_factory=list)
+    body_loads: List[BodyLoad] = field(default_factory=list)
     boundary: List[BoundaryCondition] = field(default_factory=list)
     boundary_op_new: bool = False
     cload_op_new: bool = False
@@ -234,6 +259,35 @@ def _read_set_block(lines, i, generate):
     return ids, aliases, i
 
 
+def _unit(vec, lineno: int, what: str) -> Tuple[float, float, float]:
+    import math
+    n = math.sqrt(sum(v * v for v in vec))
+    if not n > 0.0:
+        raise FCProfileError("L{0}: *DLOAD {1} com vetor nulo.".format(lineno, what))
+    return tuple(v / n for v in vec)
+
+
+def _parse_body_load(parts, kind: str, lineno: int, raw: str) -> "BodyLoad":
+    """Le 'elset, GRAV, g, dx, dy, dz' ou 'elset, CENTRIF, w2, px, py, pz, ax, ay, az'."""
+    need = 4 if kind == "GRAV" else 7
+    vals = list(parts[2:])
+    while vals and vals[-1] == "":
+        vals.pop()
+    if len(vals) != need:
+        raise FCProfileError(
+            "L{0}: *DLOAD {1} espera {2} valores ({3}). Linha: {4}".format(
+                lineno, kind, need,
+                "magnitude, dx, dy, dz" if kind == "GRAV" else "omega^2, ponto x,y,z, eixo x,y,z", raw))
+    try:
+        nums = [float(v) for v in vals]
+    except ValueError as exc:
+        raise FCProfileError("L{0}: *DLOAD {1} com valor invalido: {2}".format(lineno, kind, raw)) from exc
+    if kind == "GRAV":
+        return BodyLoad(parts[0], "GRAV", nums[0], _unit(nums[1:4], lineno, "GRAV"), line=lineno)
+    return BodyLoad(parts[0], "CENTRIF", nums[0], _unit(nums[4:7], lineno, "CENTRIF"),
+                    tuple(nums[1:4]), line=lineno)
+
+
 def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPModel:
     """Le um arquivo .inp e retorna um INPModel."""
     model = INPModel()
@@ -370,6 +424,33 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 i += 1
             continue
 
+        if key == "DENSITY" and current_material:
+            mat = model.materials[current_material]
+            mat.density_line = lineno
+            params = keyword_params(line)
+            if params:
+                mat.density_params = ", ".join(params)
+            i += 1
+            rows = []
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                d = lines[i].strip()
+                if d and not d.startswith("**"):
+                    rows.append((i + 1, d))
+                i += 1
+            mat.density_n_lines += len(rows)
+            if rows:
+                ln, d = rows[0]
+                parts = [x.strip() for x in d.split(",")]
+                try:
+                    mat.density = float(parts[0])
+                except ValueError as exc:
+                    raise FCProfileError("L{0}: *DENSITY com valor invalido: {1}".format(ln, d)) from exc
+                if len([x for x in parts[1:] if x]) > 0:
+                    mat.density_temp_dependent = True
+            if len(rows) > 1:
+                mat.density_temp_dependent = True
+            continue
+
         if key == "CONDUCTIVITY" and current_material:
             i += 1
             while i < len(lines) and not _is_keyword_line(lines[i]):
@@ -427,10 +508,15 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 current_step.dload_op_new = True
             i += 1
             while i < len(lines) and not _is_keyword_line(lines[i]):
-                parts = [p.strip() for p in lines[i].split(",")]
-                if len(parts) >= 3 and not lines[i].strip().startswith("**"):
+                raw = lines[i].strip()
+                parts = [p.strip() for p in raw.split(",")]
+                if len(parts) >= 3 and not raw.startswith("**"):
                     elset = parts[0]
                     face = parts[1].upper()
+                    if face in ("GRAV", "CENTRIF"):
+                        current_step.body_loads.append(_parse_body_load(parts, face, i + 1, raw))
+                        i += 1
+                        continue
                     try:
                         value = float(parts[2])
                     except ValueError as exc:
@@ -662,7 +748,7 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 i += 1
             continue
 
-        if key in EXPLICITLY_IGNORED_KEYWORDS:
+        if key in EXPLICITLY_IGNORED_KEYWORDS and key != "DENSITY":
             if key == "EXPANSION":
                 reason = (
                     "EXPANSION ignorado somente no perfil estritamente mecanico, "
@@ -850,6 +936,7 @@ def effective_steps(model: INPModel) -> List[Step]:
         bc_state[(bc.node, bc.dof)] = bc.value
     cl_state: Dict[Tuple[int, int], float] = {}
     dl_state: Dict[Tuple[int, str], float] = {}
+    body_state: List[BodyLoad] = []
     for step in model.steps:
         if step.boundary_op_new:
             bc_state = {}
@@ -864,6 +951,32 @@ def effective_steps(model: INPModel) -> List[Step]:
         cl_state.update(this_cl)
         if step.dload_op_new:
             dl_state = {}
+            body_state = []
+        # Cargas de corpo: por (alvo como escrito, tipo, direcao/eixo), como bodyadd.f
+        # do ccx 2.23: primeira definicao no passo substitui, repeticao no mesmo passo soma.
+        touched = set()
+        for bl in step.body_loads:
+            ids = _dload_elements(bl.target)
+            hit = None
+            for k, old in enumerate(body_state):
+                if old.target.upper() != bl.target.upper() or old.kind != bl.kind:
+                    continue
+                if bl.kind == "GRAV" and abs(sum(x * y for x, y in zip(old.direction, bl.direction)) - 1.0) > 1e-10:
+                    continue
+                if bl.kind == "CENTRIF" and not _same_axis(old, bl):
+                    continue
+                hit = k
+                break
+            if hit is None:
+                nb = BodyLoad(bl.target, bl.kind, bl.magnitude, bl.direction, bl.point, ids, bl.line)
+                body_state.append(nb)
+                touched.add(id(nb))
+            elif id(body_state[hit]) in touched:
+                body_state[hit].magnitude += bl.magnitude
+            else:
+                nb = BodyLoad(bl.target, bl.kind, bl.magnitude, bl.direction, bl.point, ids, bl.line)
+                body_state[hit] = nb
+                touched.add(id(nb))
         this_dl: Dict[Tuple[int, str], float] = {}
         for dl in step.dloads:
             for eid in _dload_elements(dl.elset):
@@ -884,8 +997,29 @@ def effective_steps(model: INPModel) -> List[Step]:
             heat_steady=step.heat_steady,
             line=step.line,
         )
+        eff.body_loads = _effective_body(body_state)
         out.append(eff)
     return out
+
+
+def _same_axis(a: "BodyLoad", b: "BodyLoad") -> bool:
+    """Mesmo eixo de rotacao, criterio do ccx 2.23 (bodyadd.f): direcoes paralelas
+    (produto escalar = 1) e reta passando pelos dois pontos paralela ao eixo."""
+    import math
+    if abs(sum(x * y for x, y in zip(a.direction, b.direction)) - 1.0) > 1e-10:
+        return False
+    d = [x - y for x, y in zip(a.point, b.point)]
+    n = math.sqrt(sum(v * v for v in d))
+    if n > 1e-10:
+        d = [v / n for v in d]
+        if abs(sum(x * y for x, y in zip(d, b.direction)) - 1.0) > 1e-10:
+            return False
+    return True
+
+
+def _effective_body(state) -> List["BodyLoad"]:
+    return [BodyLoad(bl.target, bl.kind, bl.magnitude, bl.direction, bl.point, list(bl.elements), bl.line)
+            for bl in state]
 
 
 def summary(model: INPModel) -> str:

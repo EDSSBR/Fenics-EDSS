@@ -271,6 +271,15 @@ def run_linear_static_step(model, step, output_base: str, debug: int = 0, profil
     applied = apply_cloads(V, b, model, step, True)
     log_fc_stage("apply_cloads", t0, stages)
 
+    if getattr(step, "body_loads", None):
+        from fc_body import apply_body_loads
+        dens = getattr(model, "density_resolution", None) or {}
+        b_applied = apply_body_loads(ctx, b, model, step, dens.get("rho_by_element", {}))
+        for key in ("Fx", "Fy", "Fz"):
+            applied[key] += b_applied["F"][key]
+        applied["body"] = b_applied
+        log_fc_stage("apply_body_loads", t0, stages)
+
     if step.dloads:
         from fc_pressure import apply_pressure_loads
         p_applied = apply_pressure_loads(ctx, b, model, step)
@@ -349,6 +358,22 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
     model = parse_inp(inp_path, debug=debug, profile=profile)
     validate_capabilities(model)
     apply_restrictions(model, restrictions)
+    # D8: unidades. Sem indicacao explicita assume mm-N-t-s; indicacao de outro
+    # sistema converte a entrada; indicacao ambigua/parcial e erro explicito.
+    from inp_units import detect_units, convert_model, warning_text, TARGET
+    units_info = detect_units(inp_path)
+    units_info["target"] = TARGET
+    units_info["converted"] = units_info["system"] != TARGET and units_info["source"] != "sem indicacao"
+    if units_info["system"] != TARGET:
+        convert_model(model, units_info["system"])
+        units_info["warning"] = warning_text(units_info["system"])
+        print("AVISO:", units_info["warning"])
+    model.units_info = units_info
+    from fc_body import resolve_densities
+    dens = resolve_densities(model, effective_steps(model))
+    model.density_resolution = dens
+    for w in dens["warnings"]:
+        print(w)
     if debug:
         print(summary(model))
         print("---")
@@ -584,6 +609,23 @@ def _write_fc_linear_fields(domain, uh, v, sigma, epsilon, f_ext, a_form, model,
         print("FC campos celula:", cell_pvd)
         print("FC RF:", totals, "R+F:", sum_rf, "free residual max:", rx["residual_free_dofs_max_abs"])
 
+    body = (applied or {}).get("body")
+    if body:
+        # Momento das cargas de corpo GRAV/CENTRIF (forcas nodais consistentes).
+        for key in ("Mx", "My", "Mz"):
+            mom_f[key] += body["M"][key]
+        mom_sum = {k: rx["moment_R_origin"][k] + mom_f[k] - ext_cm[k] for k in ("Mx", "My", "Mz")}
+        force_char += body["force_char"]
+        moment_char += body["moment_char"]
+        payload["moment_F_origin"] = mom_f
+        payload["moment_R_plus_F_origin"] = mom_sum
+        payload["force_char"] = force_char
+        payload["moment_char"] = moment_char
+        payload["body_loads"] = body["loads"]
+        with open(react_path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2)
+            handle.write("\n")
+
     pressure = (applied or {}).get("pressure")
     if pressure:
         # Momento da pressao (somado como forcas nodais consistentes).
@@ -742,6 +784,15 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
             name: ({"hyperelastic": mat.hyper_model, "C10": mat.hyper_c10, "D1": mat.hyper_d1}
                    if mat.hyperelastic else {"E": mat.E, "nu": mat.nu})
             for name, mat in model.materials.items()
+        },
+        "units_system": getattr(model, "units_info", None),
+        "warnings": ([model.units_info["warning"]] if getattr(model, "units_info", None)
+                     and model.units_info.get("warning") else [])
+                    + list((getattr(model, "density_resolution", None) or {}).get("warnings", [])),
+        "density": {
+            "unit": "t/mm^3",
+            "default_water": (getattr(model, "density_resolution", None) or {}).get("default_density"),
+            "materials": (getattr(model, "density_resolution", None) or {}).get("materials", {}),
         },
         "ignored_cards": [
             {"keyword": it.keyword, "reason": it.reason, "line": it.line, "detail": it.detail}
