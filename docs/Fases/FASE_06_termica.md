@@ -1,7 +1,7 @@
 # Fase 6 — Térmica (memorial)
 
-**Branch:** fase6 (worktree /home/valdir/mike-tmp/fenics-f6), criada a partir de dev 1f10178 (Fases 0–4).
-**Data:** 30/12/2026 (America/Sao_Paulo, UTC-3). **Status:** implementada, aguardando validação do Luiz. Commits locais, sem push e sem merge.
+**Branch:** fase6 (worktree /home/valdir/mike-tmp/fenics-f6), criada a partir de dev 1f10178 (Fases 0–4) e rebaseada sobre dev fb4cd44 (Fases 0–5 + F4.1).
+**Data:** 30/12/2026 (America/Sao_Paulo, UTC-3). **Status:** correções da revisão do Luiz (reprovação de ec9be63) aplicadas; aguardando nova conferência do Luiz. Commits locais, sem push e sem merge.
 **Referência:** CalculiX 2.23 (ubuntu-calculix:condaforge-2.23).
 
 ## 1. Retomada
@@ -65,8 +65,69 @@ Catálogo: 0007 t_max = 100; 0036 (*DFLUX), 0037 (*CFLUX) e 0038 (*FILM), todos 
 
 ## 7. Pendências
 
-- Transiente em C3D4/C3D8 difere do CCX em até 0,057 K (0,06% de 100 K), abaixo de 1%, mas não na precisão de impressão; provável diferença na matriz de capacidade. Investigar.
+- Transiente em C3D4/C3D8 difere do CCX em até 0,057 K (0,06% de 100 K), abaixo de 1%, mas não na precisão de impressão; provável diferença na matriz de capacidade. Investigar. (Causa real identificada pelo Luiz: ver seção 8.)
 - Incremento automático do transiente (sem DIRECT) e DELTMX não implementados.
 - Radiação não validada.
 - Tensões térmicas com vínculos lineares da F2 recusadas.
 - Tensões com ORIENTATION continuam gravadas como no dev atual; a F4.1 (cauchy_stress_local) entra por outro trabalho.
+
+## 8. Correções da revisão do Luiz (ec9be63 reprovada)
+
+Decks e scripts do Luiz em /home/valdir/mike-tmp/luiz-f6-decks. Diferença nodal máxima absoluta contra o CCX 2.23.
+
+### 8.1 Temperatura usada por elemento no CCX
+
+O CCX não usa a mesma temperatura em todos os elementos (e_c3d.f para a deformação térmica; resultstherm.f para a condutividade, que é gravada em xstiff e lida por e_c3d_th.f na montagem):
+
+| Elemento | Temperatura usada pelo CCX | Fenics-EDSS |
+|---|---|---|
+| C3D8 (e C3D8I) | média aritmética dos 8 nós do elemento | média dos nós (DG0) |
+| C3D20 (integração completa) | lintemp / lintemp_th: aproximação trilinear da interpolação quadrática, igual à projeção L2 de T sobre os trilineares do elemento (confere com a tabela a 1,2e-8) | projeção L2 em DG1 |
+| C3D10 | interpolação pelas funções de forma quadráticas | sem alteração |
+| C3D4, C3D6, C3D20R | interpolação pelas funções de forma | sem alteração |
+
+linscal10 (aproximação linear pelos cantos) só é chamada quando lakon(4:6)='10T', isto é, para C3D10T, que está fora do escopo. Aplicá-la ao C3D10 piorava k(T) de ~5e-6 K para 0,3–0,4 K, por isso o C3D10 ficou com a interpolação.
+
+### 8.2 Antes e depois
+
+| Item | Caso | Antes | Depois |
+|---|---|---|---|
+| 1. Deformação térmica C3D8 com gradiente | iso_grad, deslocamento | 2,789e-2 mm (45%) | 4,986e-9 mm |
+| 1. Deformação térmica C3D8 com gradiente | ortho_grad (ORTHO, 30°), deslocamento | 3,014e-2 mm (30%) | 1,688e-8 mm |
+| 2. Transiente, temperatura anterior nos nós com *BOUNDARY dof 11 | trans_c3d8, t=5 | 4,739 K | 4,254e-6 K |
+| 2. Idem | trans_c3d10, t=5 | 0,2848 K | 4,998e-6 K |
+| 2 e 3. Idem + capacidade do C3D4 com 1 ponto | trans_c3d4, t=5 | 6,036 K | 4,788e-6 K |
+| 2. Primeiro incremento (dt=0,25 até 0,3) | tr_c3d8_1inc / tr_c3d4_1inc / tr_c3d10_1inc | 22,76 / 39,93 / 19,92 K | 4,793e-6 / 4,542e-6 / 4,989e-6 K |
+| 4. k(T) C3D8 | steady_c3d8_kconst (CFLUX, DFLUX, FILM), contra CCX com CONTROLS 1e-8 | 3,686e-2 K | 4,970e-6 K |
+| 4. k(T) C3D8 | steady_c3d8_kT_plain, contra CCX com CONTROLS 1e-8 | 4,562e-6 K | 4,562e-6 K |
+| 4. k(T) C3D10 | steady_c3d10_kconst / steady_c3d10_kT_plain, contra CCX com CONTROLS 1e-8 | 5,003e-6 / 4,998e-6 K | iguais |
+
+Causas reais do erro do transiente: (a) nos nós com *BOUNDARY no dof 11, a temperatura anterior ao primeiro incremento era a inicial, enquanto o CCX já aplica o valor prescrito antes do primeiro incremento; (b) a capacidade do C3D4 era integrada com a regra padrão do tetraedro, enquanto o CCX usa 1 ponto no centroide (mint3d=1, rho·cp·V/16 em cada entrada). O erro de 0,057 K registrado antes vinha de um salto de temperatura pequeno; com o salto de 20 para 120 K o erro chega a vários kelvin.
+
+Sobre k(T): com a tolerância padrão, o CCX para a iteração com correção de temperatura de ~0,1%, e isso aparecia como diferença de 0,0068 K (plain) e 0,037 K (kconst). Com *CONTROLS, PARAMETERS=FIELD, 1e-8, o caso plain já batia antes da correção (4,6e-6 K); a correção da média aparece no caso com fluxo e filme (kconst).
+
+Correção aplicada no transiente: antes do primeiro incremento, T anterior dos nós com *BOUNDARY dof 11 recebe o valor prescrito do deck. Correção da capacidade: termo rho·cp do C3D4 integrado com quadrature_degree=1, no caminho linear e no não linear.
+
+### 8.3 Nome de saída com ponto (item 7)
+
+O VTKFile do dolfinx troca a extensão a partir do último ponto do nome. Um job cp_0.5 gerava cp_0.vtu, e o arquivo de temperatura era sobrescrito pelo de RFL. Em job_io.step_output_base, os pontos do nome do job agora viram '_': cp_0.5 gera cp_0_5_1.pvd, cp_0_5_1_p0_000000.vtu (temperatura), cp_0_5_1_cell_* (HFL) e cp_0_5_1_rfl_* (RFL), distintos. step_output_base é comum a todas as fases, então a correção vale para todas; nomes sem ponto não mudam. cp_0.5 contra o CCX rodado com o próprio deck (cp=2,3e8): 4,520e-6 K. Observação: o job.inp da pasta ccx de cp_0.5 e de cpf05 do Luiz tem cp=4,6e8, diferente do deck (2,3e8); a referência usada aqui foi o CCX rodado com o deck real.
+
+### 8.4 Testes novos
+
+tests/test_phase6_luiz_fixes.py, com decks e referências CCX em tests/fixtures/f6_luiz:
+- iso_grad e ortho_grad (deslocamento, tolerância 1e-6 mm);
+- trans_c3d4, trans_c3d8, trans_c3d10 (temperatura final, tolerância 1e-4 K);
+- steady_c3d8_kconst e steady_c3d8_kT_plain (referência CCX com CONTROLS 1e-8, tolerância 1e-4 K);
+- cp_0.5: nomes de saída distintos e temperatura contra o CCX.
+Tolerâncias acima do erro medido (≤ 1,7e-8 mm e ≤ 5e-6 K) e muito abaixo dos erros antes da correção.
+
+### 8.5 Rebase, suíte e regressão
+
+- Rebase de fase6 sobre dev fb4cd44. Conflitos em run_from_inp.py, inp_parser.py, inp_capabilities.py e na matriz resolvidos mantendo *FREQUENCY/*BUCKLE da F5 e as cartas térmicas da F6.
+- Suíte no Docker: 307 passaram, 0 falhas.
+- Regressão contra dev fb4cd44: 0001–0006 e 0008 com passos e arquivos idênticos; 0007 com o mesmo VTU de temperatura (mudam só os campos honrados NT, HFL, RFL e os arquivos extras, como já na F6 original). Rodas: ALWHEEL 1.5246356158785555 e RODAGEN 0.35310747627628364, idênticas.
+- 0036, 0037 e 0038 idênticos byte a byte à F6 original; 0033 com deslocamento igual a 4e-16.
+
+### 8.6 Observação fora dos itens pedidos
+
+trans_c3d20 (C3D20 térmico) sai com exit 2 "BOUNDARY referencia no inexistente ou fora da malha: 127", tanto na F6 original quanto depois das correções. O nó 127 é nó de meio de aresta do nset HOT. Não foi alterado aqui.
