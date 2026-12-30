@@ -1,22 +1,37 @@
 # Plano Agile — cartas do CalculiX no Fenics-EDSS
 
-**Versão:** rascunho v0.1  
+**Versão:** v1.0  
 **Data:** 30/12/2026  
-**Status:** em revisão com o Luiz  
+**Status:** consenso entre Mike e Luiz; aprovado pelo Valdir em 30/12/2026  
 **Linha de base do código:** `4242805` (21/11/2026)
 
-Este plano complementa o roadmap do Luiz (`docs/ROADMAP-FENICS-CCX.md`). A ordem das fases abaixo é uma proposta e será fechada em consenso entre Mike e Luiz (D5). O validador ainda não foi implementado.
+Este plano complementa o roadmap do Luiz (`docs/ROADMAP-FENICS-CCX.md`). A ordem das fases desta versão foi definida por consenso entre Mike e Luiz (D5) e aprovada pelo Valdir. O validador estrito ainda não foi implementado.
+
+Documentos de apoio: [matriz de cobertura](MATRIZ_COBERTURA_CARTAS_CCX.md), [catálogo de exemplos](CATALOGO_EXEMPLOS_CARTAS.md) e [catálogo em CSV](CATALOGO_EXEMPLOS_CARTAS.csv). Os exemplos `examples/0011` a `examples/0087` vêm da suíte oficial do CCX 2.23 e foram preparados pelo Luiz.
 
 ## 1. Decisões do Valdir (30/12/2026)
 
 | Decisão | Conteúdo |
 |---|---|
-| **D1** | Recusar com erro explícito tudo o que o solver não entende, incluindo as cartas hoje ignoradas com registro no manifesto (`*DENSITY`, `*EXPANSION`, `*PHYSICAL CONSTANTS`, `*HEADING`) e todos os parâmetros ignorados sem erro. Issue de desenvolvimento: https://github.com/EDSSBR/Fenics-EDSS/issues/3. |
-| **D2** | Critérios de aceite C4/C5/C6 (deslocamentos, tensões e principais/von Mises): **em aberto**. Nenhuma tolerância nova foi definida neste plano. |
+| **D1** | Recusar com erro explícito tudo o que o solver não entende, incluindo cartas ignoradas com registro no manifesto e parâmetros ignorados sem erro, e abrir issue para o desenvolvimento. Issue: https://github.com/EDSSBR/Fenics-EDSS/issues/3. |
+| **D2** | Critérios de aceite C4/C5/C6: as tolerâncias aprovadas estão na **D9**. Não foram definidas tolerâncias separadas para tensões e principais/von Mises. |
 | **D3** | CFD e eletromagnetismo ficam para um plano posterior. Se aparecerem no deck, o Fenics-EDSS não roda e mostra erro. |
-| **D4** | Cascas e vigas com **formulação nativa no FEniCS**, sem expansão para sólidos. O aceite dessa fase **não pode ser** bater com o CalculiX na precisão de impressão, porque o CalculiX expande esses elementos para sólidos (por exemplo, C3D20R). O critério será definido com o Luiz, com base em soluções analíticas e benchmarks. |
-| **D5** | A ordem das fases será fechada em consenso entre Mike e Luiz. |
-| **D6** | Os caminhos novos em `001_EDSS` valem para todos. |
+| **D4** | Cascas e vigas com **formulação nativa no FEniCS**, sem expansão para sólidos. O aceite dessa fase **não pode ser** bater com o CalculiX na precisão de impressão, porque o CalculiX expande esses elementos para sólidos (por exemplo, C3D20R). Vale a tolerância da D9 para formulações diferentes, soluções analíticas e benchmarks. |
+| **D5** | A ordem das fases é fechada em consenso entre Mike e Luiz. **Concluída na v1.0.** |
+| **D6** | Os caminhos novos em `001_EDSS` (no lugar de `000_VALDIR`) valem para todos. |
+| **D7** | Se o material não tem `*DENSITY` e a análise precisa de densidade (GRAV, CENTRIF e futuras análises com massa), usar a densidade da água, fixa em **1,0e-9 t/mm³**, com aviso explícito no log e no manifesto (`density_source: default_agua`, com o valor). Se a análise não precisa de densidade, não aplicar nem avisar. |
+| **D8** | O Fenics-EDSS roda **sempre** em mm–N–t (ton)–s. Sem indicação explícita, assume mm–N–t–s, sem heurística por magnitude. Com indicação explícita de outro sistema (comentário `**` de unidades, como o bloco "About units" do FreeCAD, ou texto do `*HEADING`), converte a entrada para mm–N–t, roda e gera os resultados em mm–N–t, com aviso no log e no manifesto: "Carta recebida em <unidades detectadas>; executando em mm–N–t e resultados gerados em mm–N–t." Indicação ambígua, parcial, inconsistente ou não suportada é recusada com erro explícito. Conversão implementada: m–N–kg–s. |
+| **D9** | Tolerâncias de comparação com o CCX: mesma malha, mesma formulação e BCs exatas: frequência **0,5%**, flambagem **1–2%**, deslocamento **1%**. Elementos ou formulação diferentes, e comparação com solução analítica ou benchmark: **5%**. A precisão de impressão do CCX continua como teste interno de regressão da estática linear. Se a diferença já estiver abaixo de 1%, fazer no máximo **4 tentativas** de ajuste para chegar à precisão de impressão; se não chegar, aceitar o resultado, registrar a diferença medida no relatório e no plano e seguir. |
+| **D10** | Mapa de materiais na filosofia do CalculiX: `*MATERIAL` é um contêiner de cartas de propriedade, e a dependência de temperatura é por propriedade. As variantes são liberadas por fase (tabela abaixo). |
+
+**D10 — liberação das variantes de material:**
+
+| Quando | Variantes liberadas |
+|---|---|
+| Agora | Isotrópico constante: `*ELASTIC` de uma linha, `*DENSITY` de uma linha e Neo-Hooke. Tabelas de temperatura são recusadas. |
+| Fase 4 | `*ELASTIC` ORTHO e ANISO, e `*ORIENTATION`. |
+| Fase 6 | Tabelas de temperatura de todas as propriedades, mais `*SPECIFIC HEAT`. |
+| Fase 8 | `*PLASTIC` e outros modelos hiperelásticos. |
 
 ## 2. Regras do projeto
 
@@ -33,18 +48,20 @@ Este plano complementa o roadmap do Luiz (`docs/ROADMAP-FENICS-CCX.md`). A ordem
 - **Solver:** LU ou CG+GAMG, sem troca automática em caso de falha. Execução somente em série (MPI size=1).
 - **Saídas:** PVD/VTU para ParaView (U, S, E, principais, von Mises, RF) e manifesto JSON. Não gera FRD nem `.dat`.
 - **Ambiente:** imagem `edss/fenicsx:dev`, DOLFINx 0.11.0.post0, Basix 0.11.0, UFL 2026.1.0, PETSc 3.25.1. O Dockerfile usa `dolfinx/dolfinx:stable`, sem versão fixa.
-- **Testes:** 137 testes passaram em 30/12/2026 (48 s).
+- **Testes:** 163 testes passaram em 30/12/2026, depois da implementação de `*DENSITY`, GRAV/CENTRIF e unidades (a linha de base anterior tinha 137).
 - **Branch `cursor/saida-por-job-7e5b`:** já integrada pelo PR #2 (`59fa6be`); trouxe a saída por job e a execução concorrente.
 - **Casos comparados com o CCX 2.23:**
   - Exemplos 0001–0008 conferem na precisão de impressão do CalculiX.
   - DEMO-RODAGEN-STATIC-02 (3.019.484 C3D4): |U|máx 0,353107476 mm contra 0,353107603 mm no CCX; cerca de 4 min e pico de 8,56 GiB com CG+GAMG.
   - ALWHEEL-STATIC-02: |U|máx 1,52464 mm contra 1,52463 mm.
-  - Os resultados das rodas continuam como candidatos até a D2 ser fechada.
+  - A comparação com o CCX segue as tolerâncias da D9.
 - **Documentação:** `docs/Cards_INP_V1.md`, `docs/Plano_Agile_Fenics-EDSS.md`, `docs/Memoria_Projeto_Fenics-EDSS.md` e `docs/ARCHITECTURE.md` estão defasados em relação ao código atual.
 
 ## 4. Matriz de cobertura
 
-Fonte: manual oficial do CalculiX CrunchiX 2.23, seção 7 (143 cartas). As duas últimas colunas recusam o deck com erro explícito.
+Fonte: manual oficial do CalculiX CrunchiX 2.23, seção 7: **143 cartas, sendo 120 estruturais e 23 fora do escopo**. O detalhe por carta, com fase e exemplo, está em `docs/MATRIZ_COBERTURA_CARTAS_CCX.md`; os exemplos estão em `docs/CATALOGO_EXEMPLOS_CARTAS.md` e `docs/CATALOGO_EXEMPLOS_CARTAS.csv`.
+
+A tabela e os detalhes abaixo registram o diagnóstico inicial (v0.1), anterior à implementação de `*DENSITY` e de `*DLOAD` GRAV/CENTRIF (seção 9). As duas últimas colunas recusam o deck com erro explícito.
 
 - **Parcial:** a carta é interpretada, mas nem todos os parâmetros, dados ou variantes são suportados.
 - **Ignorada com registro:** a carta é aceita e o motivo fica no manifesto. Pela D1, essas cartas passarão a ser recusadas.
@@ -82,9 +99,9 @@ Fonte: manual oficial do CalculiX CrunchiX 2.23, seção 7 (143 cartas). As duas
 
 **Cartas usadas nos INPs do projeto:** as rodas DEMO-RODAGEN-STATIC-01/02 e ALWHEEL-STATIC-02 usam `*NODE`, `*ELEMENT` (C3D4), `*NSET`, `*MATERIAL`, `*ELASTIC`, `*SOLID SECTION`, `*BOUNDARY`, `*STEP`, `*STATIC`, `*CLOAD`, `*NODE FILE`, `*EL FILE`, `*NODE PRINT` e `*EL PRINT`. As duas DEMO-RODAGEN também usam `*DENSITY`. O deck original do FreeCAD (`FEMMeshGmsh.inp`) usa ainda `*ELSET`, `*EXPANSION`, `*PHYSICAL CONSTANTS`, `*OUTPUT, FREQUENCY=1` e `*STEP, INC=2000`.
 
-## 5. Parâmetros e cartas ignorados hoje
+## 5. Parâmetros e cartas ignorados no diagnóstico inicial
 
-Testes com decks sintéticos pequenos derivados do exemplo 0001 mostraram os casos abaixo. Todos terminaram com sucesso e sem aviso.
+Testes com decks sintéticos pequenos derivados do exemplo 0001 mostraram os casos abaixo. Todos terminaram com sucesso e sem aviso. Lista do diagnóstico inicial; `*DENSITY` já é lido (seção 9). `*ELASTIC` dependente de temperatura ainda lê só a primeira linha e deve ser recusado pelo validador estrito da Fase 0, até a Fase 6 (D10).
 
 | Item | Comportamento atual |
 |---|---|
@@ -96,7 +113,7 @@ Testes com decks sintéticos pequenos derivados do exemplo 0001 mostraram os cas
 | `*SOLID SECTION, ORIENTATION=` | Ignorado. |
 | `*STATIC, DIRECT` / `*STATIC, SOLVER=` | Em análise linear, ignorados. |
 | `FREQUENCY=` / `GLOBAL=` em `*NODE FILE` e `*EL FILE` | Ignorados no caminho genérico. |
-| `*DENSITY`, `*EXPANSION`, `*PHYSICAL CONSTANTS`, `*HEADING` | Ignoradas com registro no manifesto. |
+| `*EXPANSION`, `*PHYSICAL CONSTANTS`, `*HEADING` | Ignoradas com registro no manifesto. `*HEADING` e comentários `**` também são lidos para detectar a unidade (D8). |
 
 Outros defeitos encontrados:
 
@@ -105,38 +122,34 @@ Outros defeitos encontrados:
 
 ## 6. Fases
 
-Sprints de 2 semanas. Estimativas relativas, a revisar com o Luiz.
+Sprints de 2 semanas.
 
 **Aceite comum a todas as fases:**
 
-- O mesmo deck `.inp` roda no CCX 2.23 e no Fenics-EDSS, e os resultados são comparados pelos critérios que o Valdir fechar na D2. Até lá, registrar as diferenças observadas, sem criar tolerâncias. Exceção: cascas e vigas (D4).
+- O mesmo deck `.inp` roda no CCX 2.23 e no Fenics-EDSS, e os resultados são comparados pelas tolerâncias da D9 (cascas e vigas: D4).
 - Testes automatizados de regressão e testes de recusa para o que continua não suportado.
 - Todo item não suportado falha antes da solução, citando carta, parâmetro e linha.
 
-| Fase | Objetivo, cartas e elementos | Aceite específico | Dependências e riscos | Sprints |
+| Fase | Objetivo, cartas e elementos | Status em 30/12/2026 | Aceite específico | Dependências e riscos |
 |---|---|---|---|---|
-| **0** | Linha de base e validador estrito (D1): lista de cartas, parâmetros, dados e campos de saída permitidos; recusa de todos os itens da seção 5; validação das saídas antes do solve; correção da mensagem do C3D20R; atualização da documentação; catálogo das 143 cartas do CCX 2.23; recusa de CFD e eletromagnetismo (D3). | Teste de recusa para cada item da seção 5 e para CFD e eletromagnetismo; suíte anterior continua passando; os exemplos 0001–0008 mantêm os resultados atuais. **DEMO-RODAGEN-STATIC-01/02 passam a ser recusadas por causa de `*DENSITY`**, sem alterar esses INPs; o deck do FreeCAD passa a ser recusado por `*EXPANSION`, `*PHYSICAL CONSTANTS` e `*STEP, INC=`. Registrar essa mudança nos testes. | Consenso sobre o plano (D5). Risco: regressão de uso nas rodas até a Fase 1. | 1 |
-| **1** | Estática linear completa: `*DENSITY` efetivo, `*DLOAD` GRAV e CENTRIF, `*SURFACE`, `*DSLOAD`, `*AMPLITUDE`, `*INCLUDE`, `*NODE, INPUT=`, `*HEADING`. | Casos com peso próprio e força centrífuga (referência `achtelg`, `achtelc`, `beamd3`, adaptados aos elementos disponíveis); equilíbrio das reações. DEMO-RODAGEN-STATIC-02 volta a rodar sem alteração do INP. | Fase 0. Para reduzir o intervalo sem rodas, implementar `*DENSITY` no mesmo incremento em que entrar a recusa da Fase 0, ou logo em seguida. | 1–2 |
-| **2** | Sólidos: C3D20, C3D20R, C3D8R, C3D8I, C3D6, C3D15 e malhas mistas; depois, modelos 2D CPS/CPE e axissimétricos CAX. | Patch tests por elemento e decks oficiais (`beam20p`, `beamp`, `planestress`). | Fase 0. Riscos: ordenação dos nós, integração reduzida e consumo de memória em elementos quadráticos. | 2–3 |
-| **3** | Materiais e sistemas de coordenadas: `*ELASTIC` ortotrópico e anisotrópico, `*ORIENTATION`, `*TRANSFORM`, `*SOLID SECTION, ORIENTATION=`, `*NODE, SYSTEM=`, propriedades dependentes de temperatura. | `aniso`, `beampo1`, `beamptrans`. | Fases 0 e 2. Risco: eixos locais. | 2 |
-| **4** | Modal e flambagem: `*FREQUENCY`, `*BUCKLE`, `*MASS`. | `beam8f` (frequências) e `beam8b` (fatores de carga). | Fase 1 (`*DENSITY`). Risco: verificar disponibilidade do solver de autovalores na imagem. | 2 |
-| **5** | Térmico transiente e termo-mecânico: `*HEAT TRANSFER` transiente, `*SPECIFIC HEAT`, `*DFLUX`, `*CFLUX`, `*FILM`, `*RADIATE`, `*PHYSICAL CONSTANTS`, `*INITIAL CONDITIONS`, `*TEMPERATURE`, `*EXPANSION`, `*UNCOUPLED TEMPERATURE-DISPLACEMENT`, `*COUPLED TEMPERATURE-DISPLACEMENT`. | Casos oficiais de condução transiente e de dilatação térmica; comparação de temperatura e deslocamento em instantes intermediários. | Fases 1 e 3. Risco: acoplamento forte. | 2–3 |
-| **6** | Dinâmica: `*DYNAMIC`, `*MODAL DYNAMIC`, `*DAMPING`, `*MODAL DAMPING`, `*BASE MOTION`; depois, `*STEADY STATE DYNAMICS`. | `beamdy1` e histórico U(t) nos nós de interesse. | Fases 1 e 4. Riscos: massa consistente ou concentrada, amortecimento e passo de tempo. | 2–3 |
-| **7** | Não linear e plasticidade: pressão seguidora com NLGEOM, `*PLASTIC`, demais formas de `*HYPERELASTIC`, `*CONTROLS`, `*TIME POINTS`. | `beamnlp`, `beamnh`, `beampd`, `beamog`; curva carga–deslocamento. | Fases 1, 2 e 3. Risco: convergência e controle de incrementos. | 3 |
-| **8** | Vínculos: `*EQUATION`, `*MPC`, `*TIE`, `*RIGID BODY`, `*COUPLING`, `*KINEMATIC`, `*DISTRIBUTING`, molas, `*PRE-TENSION SECTION`. | `achtel2`, `beamequset`, `beamptied1`, `beamrb`. | Fase 1 (`*SURFACE`). Risco: grandes rotações e reações em graus de liberdade dependentes. | 2–3 |
-| **9** | Contato: `*CONTACT PAIR`, `*SURFACE INTERACTION`, `*SURFACE BEHAVIOR`, `*FRICTION`, GAPUNI e saídas de contato. Começar sem atrito. | `contact1`, `beamcontact`; pressão de contato e equilíbrio global. | Fases 1 e 7. **Maior risco numérico.** | 4 ou mais |
-| **10** | Cascas e vigas com formulação nativa no FEniCS (D4): S3/S4/S6/S8, B21/B31/B32, treliças, `*SHELL SECTION`, `*BEAM SECTION`, `*NODAL THICKNESS`, `*NORMAL`. | **Não exigir igualdade com o CalculiX na precisão de impressão**, pois o CalculiX expande cascas e vigas para sólidos. Critério a definir com o Luiz, usando soluções analíticas e benchmarks. A comparação com o CalculiX pode ser registrada apenas como informação. | Fases 2 e 8. Riscos: graus de liberdade de rotação, travamento numérico e conexão com sólidos. | 4 ou mais |
-| **11** | Cobertura restante e suíte oficial: demais cartas do escopo estrutural, saídas completas, `*RESTART`. CFD e eletromagnetismo permanecem para um plano posterior (D3) e continuam sendo recusados. | Classificar cada deck de `ccx_2.23.test.tar.bz2` como aprovado, recusado com erro explícito ou falha; nenhum caso aceito silenciosamente. | Todas as anteriores. Contínuo. | Contínuo |
+| **0** | Validador estrito + `*DENSITY` (D1, D7, D10): lista de cartas, parâmetros, dados e campos de saída permitidos; recusa de todos os itens da seção 5 e de tabelas de temperatura; validação das saídas antes do solve; correção da mensagem do C3D20R; catálogo das 143 cartas; recusa de CFD e eletromagnetismo (D3). | **`*DENSITY` feito.** Validador estrito **pendente**. | Teste de recusa para cada item da seção 5 e para CFD e eletromagnetismo; suíte anterior continua passando; exemplos e rodas mantêm os resultados. | — |
+| **1** | Estática completa: `*DLOAD` GRAV e CENTRIF, `*SURFACE`/`*DSLOAD`, `*AMPLITUDE`, `*INCLUDE`, `*NODE, INPUT=`, `*HEADING`. | **GRAV e CENTRIF feitos.** `*SURFACE`/`*DSLOAD`, `*AMPLITUDE` e `*INCLUDE` **pendentes**. | Casos com peso próprio e força centrífuga (`achtelg`, `achtelc`, `beamd3`, adaptados aos elementos disponíveis); equilíbrio das reações. | Fase 0. |
+| **2** | Vínculos lineares: `*EQUATION`, `*MPC`, `*RIGID BODY`, molas; `*TIE`, `*COUPLING`, `*KINEMATIC` e `*DISTRIBUTING` depois de `*SURFACE`. | Pendente | `achtel2`, `beamequset`, `beamptied1`, `beamrb`. | Fase 1 (`*SURFACE` para TIE, COUPLING, KINEMATIC e DISTRIBUTING). Risco: reações em graus de liberdade dependentes. |
+| **3** | Sólidos 3D: C3D20, C3D20R, C3D8R, C3D8I, C3D6, C3D15 e malhas mistas. | Pendente | Patch tests por elemento e decks oficiais (`beam20p`, `beamp`). | Fase 0. Riscos: ordenação dos nós, integração reduzida e memória. |
+| **4** | Materiais e sistemas de coordenadas (D10): `*ELASTIC` ORTHO e ANISO, `*ORIENTATION`, `*TRANSFORM`, `*SOLID SECTION, ORIENTATION=`, `*NODE, SYSTEM=`. | Pendente | `aniso`, `beampo1`, `beamptrans`. | Fases 0 e 3. Risco: eixos locais. |
+| **5** | Modal e flambagem: `*FREQUENCY`, `*BUCKLE`, `*MASS`. | Pendente | `beam8f` (frequências) e `beam8b` (fatores de carga). | Fase 0 (`*DENSITY`). Risco: disponibilidade do solver de autovalores na imagem. |
+| **6** | Térmico e tensões térmicas (D10): tabelas de temperatura de todas as propriedades, `*SPECIFIC HEAT`, `*HEAT TRANSFER` transiente, `*DFLUX`, `*CFLUX`, `*FILM`, `*RADIATE`, `*PHYSICAL CONSTANTS`, `*INITIAL CONDITIONS`, `*TEMPERATURE`, `*EXPANSION`, `*UNCOUPLED TEMPERATURE-DISPLACEMENT`, `*COUPLED TEMPERATURE-DISPLACEMENT`. | Pendente | Casos oficiais de condução transiente e de dilatação térmica; comparação de temperatura e deslocamento. | Fases 1 e 4. Risco: acoplamento. |
+| **7** | Dinâmica: `*DYNAMIC`, `*MODAL DYNAMIC`, `*DAMPING`, `*MODAL DAMPING`, `*BASE MOTION`; depois, `*STEADY STATE DYNAMICS`. | Pendente | `beamdy1` e histórico U(t) nos nós de interesse. | Fases 1 e 5. Riscos: massa, amortecimento e passo de tempo. |
+| **8** | Não linear e plasticidade (D10): pressão seguidora com NLGEOM, `*PLASTIC`, demais formas de `*HYPERELASTIC`, `*CONTROLS`, `*TIME POINTS`. | Pendente | `beamnlp`, `beamnh`, `beampd`, `beamog`; curva carga–deslocamento. | Fases 1, 3 e 4. Risco: convergência. |
+| **9** | Contato: `*CONTACT PAIR`, `*SURFACE INTERACTION`, `*SURFACE BEHAVIOR`, `*FRICTION`, GAPUNI e saídas de contato. Começar sem atrito. | Pendente | `contact1`, `beamcontact`; pressão de contato e equilíbrio global. | Fases 1 e 8. **Maior risco numérico.** |
+| **10** | Cascas e vigas com formulação nativa no FEniCS (D4): S3/S4/S6/S8, B21/B31/B32, treliças, `*SHELL SECTION`, `*BEAM SECTION`, `*NODAL THICKNESS`, `*NORMAL`. | Pendente | Comparações com soluções analíticas e benchmarks (5%, D9). **Não exigir igualdade com o CalculiX na precisão de impressão**, pois o CalculiX expande cascas e vigas para sólidos. | Fases 2 e 3. Riscos: rotações, travamento numérico e conexão com sólidos. Pode subir para depois da Fase 3 se houver demanda. |
+| **11** | Restante, incluindo 2D (CPS/CPE) e axissimétricos (CAX), saídas completas, `*RESTART`, e suíte oficial. CFD e eletromagnetismo permanecem para um plano posterior (D3) e continuam sendo recusados. | Pendente | Classificar cada deck de `ccx_2.23.test.tar.bz2` como aprovado, recusado com erro explícito ou falha; nenhum caso aceito silenciosamente. | Todas as anteriores. |
 
-Vínculos (Fase 8) e cascas e vigas (Fase 10) são candidatos a subir na ordem, se o Luiz considerar que são mais usados pelos clientes.
+## 7. Próximos passos
 
-## 7. Recomendações para a Sprint 1
-
-Após o consenso com o Luiz:
-
-1. Implementar o validador estrito da Fase 0 a partir do catálogo das cartas do CCX 2.23.
-2. Planejar a implementação de `*DENSITY` junto com a Fase 0 ou imediatamente depois, para as rodas voltarem a rodar.
-3. Baixar a suíte oficial `ccx_2.23.test.tar.bz2` e usá-la para classificar os decks.
+1. Implementar o validador estrito da Fase 0, incluindo a recusa das tabelas de temperatura de `*ELASTIC`.
+2. Implementar os itens pendentes da Fase 1: `*SURFACE`/`*DSLOAD`, `*AMPLITUDE` e `*INCLUDE`.
+3. Congelar as referências conforme a seção 10.
 4. Atualizar os documentos defasados.
 
 ## 8. Riscos gerais
@@ -145,3 +158,35 @@ Após o consenso com o Luiz:
 - **Modo `auto`:** o limite de 500.000 graus de liberdade para escolher entre LU e CG+GAMG, definido no YAML do FemEDSS-app, continua em aberto.
 - **Licença:** se houver reaproveitamento de código do CalculiX, considerar a licença GPL.
 
+
+## 9. `*DENSITY`, `*DLOAD` GRAV/CENTRIF e unidades (30/12/2026)
+
+Implementação na branch `dev`, a partir de `c4d695e`. Commit aprovado pelo Valdir em 30/12/2026.
+
+As decisões estão na seção 1: **D7** (densidade da água), **D8** (unidades) e **D9** (tolerâncias). Indicação explícita do próprio mm–N–t–s não gera aviso.
+
+**Status:**
+
+- `*DENSITY`: lida e guardada no material e no manifesto. Dependente de temperatura (mais de uma linha ou coluna de temperatura) ou com parâmetro: erro explícito com carta, material e linha. Deixou de ser "ignorada com registro".
+- `*DLOAD` GRAV e CENTRIF: implementadas na estática linear para C3D4, C3D8 e C3D10, em ELSET ou elemento, com a semântica do CCX 2.23 (direção/eixo normalizados; primeira definição no passo substitui, repetição no passo soma; OP=NEW zera). No C3D4 a carga de corpo é integrada com 1 ponto, como o ccx. Com NLGEOM ou em passo térmico: recusa explícita.
+- Unidades (D8): `src/inp_units.py`, aplicado depois da leitura e da validação.
+
+**Comparação com o CCX 2.23 (Nitro, 30/12/2026):** viga 80x10x10 engastada com GRAV 9810 mm/s², rho 7,85e-9; bloco x=20..60 engastado em x=20 com CENTRIF omega²=1e6 em torno do eixo z. Diferença nodal máxima de U e de RF:
+
+| Caso | C3D8 dif. U / RF | C3D4 dif. U / RF | C3D10 dif. U / RF |
+|---|---|---|---|
+| GRAV | 3,95e-10 / 4,17e-08 | 5,21e-11 / 3,09e-07 | 5,02e-10 / 4,98e-08 |
+| CENTRIF | 4,89e-09 / 3,11e-05 | 4,93e-09 / 4,86e-05 | 5,17e-09 / 4,61e-05 |
+| GRAV sem `*DENSITY` (Fenics) contra CCX com `*DENSITY` 1e-9 | 4,41e-11 / 4,94e-09 | 4,60e-11 / 4,29e-08 | 4,97e-11 / 4,99e-09 |
+| GRAV em m–N–kg–s convertido | 3,95e-10 / 4,17e-08 | 5,04e-11 / 3,09e-07 | 4,99e-10 / 4,98e-08 |
+| CENTRIF em m–N–kg–s convertido | 4,89e-09 / 3,11e-05 | 4,93e-09 / 4,86e-05 | 5,17e-09 / 4,61e-05 |
+
+As diferenças ficam na precisão de impressão do `.frd` (6 dígitos) e do `.dat`. No C3D4 com CENTRIF, a primeira versão (quadratura padrão do DOLFINx) diferia cerca de 1% do CCX; com 1 ponto de integração, como o ccx, a diferença caiu para 4,93e-09 (uma tentativa de ajuste). O peso total aplicado confere com rho·V·g (0,616068 N na viga de aço); a soma das RF impressas (0,577564 N) é menor porque a parcela da carga de corpo aplicada nos nós engastados não entra no RF, tanto no CCX quanto no Fenics-EDSS, e o equilíbrio R+F fecha.
+
+**Regressão:** suíte completa 163 passed (137 anteriores, menos 1 caso repetido de GRAV/CENTRIF que passou a ser suportado, mais 27 novos). Exemplos 0001–0008 e rodas DEMO-RODAGEN-STATIC-02 (|U|máx 0,353107476 mm) e ALWHEEL-STATIC-02 (|U|máx 1,524635616 mm): VTU idênticos byte a byte aos da linha de base `c4d695e`.
+
+**Limitações:** GRAV/CENTRIF com NLGEOM recusados; outros tipos de carga de corpo (BX, BY, BZ, NEWTON) continuam recusados; conversão de unidades só de m–N–kg–s; os exemplos oficiais `achtelg`/`achtelc` (C3D20R, adicionados pelo Luiz em `examples/0011` e `examples/0012`) foram adaptados em `/tmp` para C3D8/C3D4/C3D10 na mesma grade 2x2x2 do cubo, com os mesmos apoios, e comparados com o CCX no mesmo deck adaptado: diferença nodal de U relativa entre 6,4e-7 e 3,7e-6. Os arquivos do Luiz não foram alterados.
+
+## 10. Referências congeladas
+
+Proposta, **ainda a executar**: criar `refs/MANIFEST.json` com o SHA-256 dos decks de entrada e dos resultados de referência do CCX 2.23 (`.dat.ref` e `.frd.ref`) e marcar esse estado com a tag `refs-congeladas-2026-12`. O manifesto e a tag ainda não existem. O exemplo grande 0081 (`CRACK_PROPAGATION_crackIIcumhcf2`) fica fora do repositório, em `/mnt/MAIN/001_EDSS/ZZ_GOOGLE_ONLY/GIT_HUB/FemEDSS/Fenics-EDSS/0081 - CRACK_PROPAGATION_crackIIcumhcf2/`.
