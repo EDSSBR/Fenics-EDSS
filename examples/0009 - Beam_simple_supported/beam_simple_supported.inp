@@ -6,12 +6,12 @@
 ** (*SURFACE + *DSLOAD), equivalente a q = 50 N/mm. Serve para verificar
 ** a flexao de solidos C3D8 com apoios simples.
 **
-** Unidades: mm - N - t - s (tensao em MPa). Aco: E = 210000 MPa,
-** nu = 0,3, densidade 7,85e-9 t/mm3.
+** Unidades: mm, N, MPa, t, s
+** Material: aco, E = 210000 MPa, nu = 0,3, densidade 7,85e-9 t/mm3.
 **
-** Apoios: aresta inferior em x = 0 com uy = uz = 0 e ux = 0 em um unico
-** no (impede corpo rigido); aresta inferior em x = L apenas com uz = 0,
-** livre na direcao axial, sem restringir a viga duas vezes.
+** Apoios: arestas inferiores em x = 0 e x = L com uy = uz = 0; ux = 0
+** apenas no no Axial (x = 0), livre na direcao axial em x = L, sem
+** restringir a viga duas vezes e sem modo de corpo rigido.
 **
 ** Referencia analitica (Euler-Bernoulli + cisalhamento, Timoshenko),
 ** flecha no meio do vao:
@@ -1123,7 +1123,7 @@
 *SOLID SECTION, ELSET=Eall, MATERIAL=Aco
 *BOUNDARY
 ApoioA, 2, 3, 0.0
-ApoioB, 3, 3, 0.0
+ApoioB, 2, 3, 0.0
 Axial, 1, 1, 0.0
 *STEP
 *STATIC

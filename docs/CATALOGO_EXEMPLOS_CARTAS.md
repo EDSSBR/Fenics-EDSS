@@ -32,14 +32,14 @@ Preparado pelo Luiz (CAE specialist) no box, em 30/12/2026, a pedido do Valdir (
 
 | Exemplo | Deck | Comparação com a solução analítica | max\|U\| Fenics-EDSS (mm) | max\|U\| CCX 2.23 (mm) | Diferença |
 |---|---|---|---:|---:|---:|
-| [0009 - Beam_simple_supported](../examples/0009%20-%20Beam_simple_supported/DESCRICAO.md) | [beam_simple_supported.inp](../examples/0009%20-%20Beam_simple_supported/beam_simple_supported.inp), 320 C3D8 | Timoshenko: flecha analítica de 0,76262 mm; CCX 2.23 com uz médio de −0,74116 mm no meio do vão (−2,8%). | 7,545557e-01 | 7,524178e-01 | 0,284% |
+| [0009 - Beam_simple_supported](../examples/0009%20-%20Beam_simple_supported/DESCRICAO.md) | [beam_simple_supported.inp](../examples/0009%20-%20Beam_simple_supported/beam_simple_supported.inp), 320 C3D8 | Timoshenko: flecha analítica de 0,76262 mm; CCX 2.23 com uz mínimo de −0,74257 mm no meio do vão (−2,6%) e max\|u\| de 7,519478e-01 mm. | 7,519478e-01 | 7,519478e-01 | 0,00000092% |
 | [0010 - Plata_with_hole](../examples/0010%20-%20Plata_with_hole/DESCRICAO.md) | plate_with_hole.inp, 1536 C3D8, [fora do repositório](../examples/0010%20-%20Plata_with_hole/README.md) | Heywood: Kt líquido de 2,512; σxx analítica de 314,0 MPa; CCX 2.23 com 317,9 MPa na borda do furo (+1,2%). | 9,985122e-02 | 9,985122e-02 | 0,0000014% |
 
-As duas diferenças contra a solução analítica estão dentro dos 5% da D9. Os dois decks trazem referências CCX 2.23 (.dat.ref e .frd.ref). O 0010, com 2.796.362 bytes, fica em `/mnt/MAIN/001_EDSS/ZZ_GOOGLE_ONLY/GIT_HUB/FemEDSS/Fenics-EDSS/0010 - Plata_with_hole/`.
+As duas diferenças contra a solução analítica estão dentro dos 5% da D9. Os dois decks trazem referências CCX 2.23 (.dat.ref e .frd.ref). O 0010, com 2.796.357 bytes, fica em `/mnt/MAIN/001_EDSS/ZZ_GOOGLE_ONLY/GIT_HUB/FemEDSS/Fenics-EDSS/0010 - Plata_with_hole/`.
 
-**Pendência:** os dois decks originais são recusados pelo Fenics-EDSS com código de saída 2, porque o comentário de unidades (linha 9 no 0009 e linha 10 no 0010) junta a declaração e a descrição do material: `** Unidades: mm - N - t - s (tensao em MPa). Aco: ...`. Os valores do Fenics-EDSS acima foram obtidos em cópias temporárias nas quais somente esse comentário foi separado em `** Unidades: mm, N, MPa, t, s` e uma linha de descrição do material. Os arquivos do Luiz foram preservados sem alteração.
+**Execução dos decks originais (30/12/2026):** após a correção dos comentários de unidades pelo Luiz, os dois decks originais foram executados pelo Fenics-EDSS (Docker `edss/fenicsx:dev`) sem nenhum ajuste e terminaram com código de saída 0. O 0010 foi executado a partir de `ZZ_GOOGLE_ONLY`.
 
-No 0009, a diferença entre os dois solvers está nos deslocamentos ux e uy; uz coincide (diferença nodal máxima de 5,0e-8 mm). Os apoios desse deck não impedem a rotação de corpo rígido em torno do eixo z.
+No 0009, o apoio `ApoioB` restringe uy e uz (`2, 3`), assim como `ApoioA`, impedindo a rotação de corpo rígido em torno do eixo z. A diferença nodal máxima entre os dois solvers em ux, uy e uz é de 5,0e-08 mm.
 
 Os PNGs de condições de contorno foram refeitos pelo Luiz para corrigir a direção das setas de pressão negativa em 0002, 0009, 0010, 0014, 0015, 0044, 0048, 0053, 0055, 0062, 0066, 0070 e 0085.
 
