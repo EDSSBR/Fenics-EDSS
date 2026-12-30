@@ -675,6 +675,15 @@ def validate_capabilities(model) -> None:
                 )
             )
 
+    # *STATIC, DIRECT so e aceito em passos incrementais com *CONTACT PAIR (D1).
+    if not (getattr(model, "contact_pairs", None) or []):
+        for idx, st in enumerate(model.steps, start=1):
+            if st.analysis_type == "static" and getattr(st, "static_direct", False):
+                errors.append(
+                    "L{0}: *STATIC parametro 'DIRECT' nao implementado para estatica linear "
+                    "(somente em passos incrementais de contato).".format(st.line)
+                )
+
     # Fase 9: validacao de *CONTACT PAIR, *SURFACE INTERACTION/BEHAVIOR e *CLEARANCE (D1).
     c_pairs = getattr(model, "contact_pairs", []) or []
     s_inters = {k.upper(): v for k, v in getattr(model, "surface_interactions", {}).items()}

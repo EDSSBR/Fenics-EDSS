@@ -75,7 +75,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*EQUATION` | suportada em estática linear (homogênea, não homogênea via nó prescrito, `NSET`, `REMOVE`/`REMOVE ALL`) | 2 (concluída) | 0017 - EQUATION_achtel2 |
 | `*MPC` | recusada explicitamente (`PLANE`/`STRAIGHT`/`BEAM`/`USER` são não lineares no CCX 2.23 sec. 7.92 -> Fase 8; `MEANROT` pendente) | 2 / 8 | 0018 - MPC_beammpc |
 | `*RIGID BODY` | suportada em estática linear (`NSET`/`ELSET`, `REF NODE`/`ROT NODE` ou padrões; `NLGEOM` recusado -> Fase 8) | 2 (concluída); NLGEOM em 8 | 0019 - RIGID_BODY_beamrb |
-| `*TIE` | recusada | 2 | 0023 - TIE_beamptied1 |
+| `*TIE` | parcial (F9: linear, POSITION TOLERANCE, ADJUST) | 2 / 9 | 0023 - TIE_beamptied1 |
 | `*COUPLING` | recusada | 2 | 0024 - COUPLING_hinge |
 | `*KINEMATIC` | recusada | 2 | 0024 - COUPLING_hinge |
 | `*DISTRIBUTING` | recusada | 2 | 0025 - DISTRIBUTING_coupling12 |
@@ -88,11 +88,11 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
-| `*CONTACT PAIR` | recusada | 9 | 0058 - CONTACT_PAIR_contact1 |
-| `*SURFACE INTERACTION` | recusada | 9 | 0058 - CONTACT_PAIR_contact1 |
-| `*SURFACE BEHAVIOR` | recusada | 9 | 0058 - CONTACT_PAIR_contact1 |
+| `*CONTACT PAIR` | parcial (F9: NODE TO SURFACE, estático, sem atrito) | 9 | 0058 - CONTACT_PAIR_contact1 |
+| `*SURFACE INTERACTION` | implementada (F9) | 9 | 0058 - CONTACT_PAIR_contact1 |
+| `*SURFACE BEHAVIOR` | parcial (F9: LINEAR e EXPONENTIAL; HARD/TABULAR recusados) | 9 | 0058 - CONTACT_PAIR_contact1 |
 | `*FRICTION` | recusada | 9 | 0015 - AMPLITUDE_FRICTION_friction3 |
-| `*CLEARANCE` | recusada | 9 | 0059 - CLEARANCE_contact14 |
+| `*CLEARANCE` | implementada (F9: VALUE em NODE TO SURFACE) | 9 | 0059 - CLEARANCE_contact14 |
 | `*CONTACT DAMPING` | recusada | 9 | 0060 - CONTACT_DAMPING_contdamp3 |
 | `*CHANGE CONTACT TYPE` | recusada | 9 | 0061 - CHANGE_CONTACT_TYPE_changecontacttype1 |
 | `*CHANGE FRICTION` | recusada | 9 | 0062 - CHANGE_FRICTION_friction2 |

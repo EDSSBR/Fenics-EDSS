@@ -78,7 +78,7 @@ def test_hyper_neo_hooke_e_aceito():
 
 @pytest.mark.parametrize("card,frag", [
     ("*CREEP\n1e-10, 3., 0.\n", "CREEP nao implementado"),
-    ("*TIE, NAME=T\nA, B\n", "TIE nao implementado"),
+    ("*GAP, ELSET=E1\n0.1, 0., 0., 1.\n", "GAP nao implementado"),
     ("*CARTAO INVENTADO\n", "nao reconhecido"),
 ])
 def test_cartao_nao_implementado_ou_desconhecido(tmp_path, card, frag):
