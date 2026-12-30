@@ -37,6 +37,7 @@ IMPLEMENTED_KEYWORDS = {
     "MATERIAL", "ELASTIC", "DENSITY", "CONDUCTIVITY", "HYPERELASTIC", "PLASTIC",
     "SOLID SECTION", "BOUNDARY", "CLOAD", "DLOAD", "DSLOAD", "AMPLITUDE",
     "EQUATION", "SPRING", "RIGID BODY", "MPC", "TIE", "ORIENTATION", "TRANSFORM",
+    "CONTACT PAIR", "SURFACE INTERACTION", "SURFACE BEHAVIOR", "CLEARANCE",
     "STEP", "STATIC", "FREQUENCY", "BUCKLE", "HEAT TRANSFER", "END STEP",
     "DYNAMIC", "MODAL DYNAMIC", "STEADY STATE DYNAMICS", "DAMPING", "MODAL DAMPING",
     "INITIAL CONDITIONS",
@@ -82,6 +83,10 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "SPRING": {"ELSET"},
     "RIGID BODY": {"NSET", "ELSET", "REF NODE", "ROT NODE"},
     "TIE": {"NAME", "POSITION TOLERANCE", "ADJUST"},
+    "CONTACT PAIR": {"INTERACTION", "TYPE", "SMALL SLIDING"},
+    "SURFACE INTERACTION": {"NAME"},
+    "SURFACE BEHAVIOR": {"PRESSURE-OVERCLOSURE"},
+    "CLEARANCE": {"MASTER", "SLAVE", "VALUE"},
     "MPC": set(),
     "STEP": {"NLGEOM", "INC"},
     "STATIC": {"NLGEOM", "DIRECT"},
@@ -133,8 +138,8 @@ NOT_IMPLEMENTED_KEYWORDS = {
     "SENSITIVITY", "GREEN", "NO ANALYSIS", "MATRIX ASSEMBLE", "CRACK PROPAGATION", "HCF",
     "CONSTRAINT", "DESIGN RESPONSE", "DESIGN VARIABLES", "FEASIBLE DIRECTION",
     "FILTER", "GEOMETRIC CONSTRAINT", "OBJECTIVE", "ROBUST DESIGN",
-    "CONTACT PAIR", "SURFACE INTERACTION", "SURFACE BEHAVIOR", "FRICTION", "GAP",
-    "CLEARANCE", "CONTACT DAMPING", "GAP CONDUCTANCE", "GAP HEAT GENERATION",
+    "FRICTION", "GAP",
+    "CONTACT DAMPING", "GAP CONDUCTANCE", "GAP HEAT GENERATION",
     "CHANGE CONTACT TYPE", "CHANGE FRICTION", "CHANGE SURFACE BEHAVIOR",
     "CONTACT FILE", "CONTACT OUTPUT", "CONTACT PRINT", "SECTION PRINT",
     "NODE OUTPUT", "ELEMENT OUTPUT",
@@ -667,6 +672,83 @@ def validate_capabilities(model) -> None:
             errors.append(
                 "L{0}: *TIE '{1}' exige superficie mestra TYPE=ELEMENT ('{2}' e TYPE={3}).".format(
                     tie.line, tie.name, tie.master_surface, m_sf.surf_type
+                )
+            )
+
+    # Fase 9: validacao de *CONTACT PAIR, *SURFACE INTERACTION/BEHAVIOR e *CLEARANCE (D1).
+    c_pairs = getattr(model, "contact_pairs", []) or []
+    s_inters = {k.upper(): v for k, v in getattr(model, "surface_interactions", {}).items()}
+    if c_pairs:
+        non_static = [
+            (idx + 1, st.analysis_type)
+            for idx, st in enumerate(model.steps)
+            if st.analysis_type != "static"
+        ]
+        if non_static:
+            errors.append(
+                "Passo {0}: *CONTACT PAIR nao implementado para analise '{1}' "
+                "(somente *STATIC nesta fase).".format(non_static[0][0], non_static[0][1])
+            )
+    for cp in c_pairs:
+        if cp.pair_type != "NODE TO SURFACE":
+            errors.append(
+                "L{0}: *CONTACT PAIR TYPE={1} nao implementado no FenicsEDSS "
+                "(somente TYPE=NODE TO SURFACE).".format(cp.line, cp.pair_type)
+            )
+        s_sf = surfs_up.get(cp.slave_surface.upper())
+        m_sf = surfs_up.get(cp.master_surface.upper())
+        if s_sf is None:
+            errors.append(
+                "L{0}: *CONTACT PAIR referencia superficie escrava inexistente '{1}'.".format(
+                    cp.line, cp.slave_surface
+                )
+            )
+        if m_sf is None:
+            errors.append(
+                "L{0}: *CONTACT PAIR referencia superficie mestra inexistente '{1}'.".format(
+                    cp.line, cp.master_surface
+                )
+            )
+        elif m_sf.surf_type != "ELEMENT":
+            errors.append(
+                "L{0}: *CONTACT PAIR exige superficie mestra TYPE=ELEMENT ('{1}' e TYPE={2}).".format(
+                    cp.line, cp.master_surface, m_sf.surf_type
+                )
+            )
+        si = s_inters.get(cp.interaction.upper())
+        if si is None:
+            errors.append(
+                "L{0}: *CONTACT PAIR referencia *SURFACE INTERACTION inexistente '{1}'.".format(
+                    cp.line, cp.interaction
+                )
+            )
+        elif si.behavior is None:
+            errors.append(
+                "L{0}: *SURFACE INTERACTION '{1}' sem *SURFACE BEHAVIOR.".format(si.line, si.name)
+            )
+        else:
+            po = si.behavior.pressure_overclosure.upper()
+            if po not in ("LINEAR", "EXPONENTIAL"):
+                errors.append(
+                    "L{0}: *SURFACE BEHAVIOR PRESSURE-OVERCLOSURE={1} nao implementado no FenicsEDSS "
+                    "(implementados: LINEAR e EXPONENTIAL).".format(si.behavior.line, po)
+                )
+            elif po == "LINEAR":
+                if not si.behavior.values or si.behavior.values[0] <= 0.0:
+                    errors.append(
+                        "L{0}: *SURFACE BEHAVIOR LINEAR exige rigidez K > 0.".format(si.behavior.line)
+                    )
+            elif po == "EXPONENTIAL":
+                if len(si.behavior.values) < 2 or si.behavior.values[0] <= 0.0 or si.behavior.values[1] <= 0.0:
+                    errors.append(
+                        "L{0}: *SURFACE BEHAVIOR EXPONENTIAL exige c0 > 0 e p0 > 0.".format(si.behavior.line)
+                    )
+    pair_keys = {(cp.slave_surface.upper(), cp.master_surface.upper()) for cp in c_pairs}
+    for cl_s in getattr(model, "clearances", []) or []:
+        if (cl_s.slave_surface.upper(), cl_s.master_surface.upper()) not in pair_keys:
+            errors.append(
+                "L{0}: *CLEARANCE (SLAVE={1}, MASTER={2}) nao corresponde a nenhum *CONTACT PAIR.".format(
+                    cl_s.line, cl_s.slave_surface, cl_s.master_surface
                 )
             )
 

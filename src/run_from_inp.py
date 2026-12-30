@@ -657,6 +657,14 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
                     model, step, output_base, ctx, nl_state, solver=solver, rtol=rtol,
                     auto_lu_max_dofs=auto_lu_max_dofs, debug=debug,
                 )
+            elif getattr(model, "contact_pairs", None):
+                from fc_contact import run_contact_static_step
+                ctx.output_step_index = i
+                result, extra = run_contact_static_step(
+                    model, step, output_base, ctx, prev_state=nl_state,
+                    solver=solver, rtol=rtol, auto_lu_max_dofs=auto_lu_max_dofs, debug=debug,
+                )
+                nl_state["loads_step"] = step
             else:
                 ctx.output_step_index = i
                 result, extra = run_linear_static_step(

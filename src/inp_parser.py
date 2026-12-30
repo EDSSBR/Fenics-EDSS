@@ -145,6 +145,42 @@ class TieConstraint:
 
 
 @dataclass
+class SurfaceBehavior:
+    """*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR|EXPONENTIAL|... (CCX 2.23, 7.131)."""
+    pressure_overclosure: str
+    values: List[float] = field(default_factory=list)
+    line: int = 0
+
+
+@dataclass
+class SurfaceInteraction:
+    """*SURFACE INTERACTION, NAME=... (CCX 2.23, 7.132)."""
+    name: str
+    behavior: Optional[SurfaceBehavior] = None
+    line: int = 0
+
+
+@dataclass
+class ContactPair:
+    """*CONTACT PAIR, INTERACTION=..., TYPE=... (CCX 2.23, 7.25)."""
+    interaction: str
+    pair_type: str
+    slave_surface: str
+    master_surface: str
+    small_sliding: bool = False
+    line: int = 0
+
+
+@dataclass
+class ClearanceSpec:
+    """*CLEARANCE, MASTER=..., SLAVE=..., VALUE=... (CCX 2.23, 7.18)."""
+    master_surface: str
+    slave_surface: str
+    value: float
+    line: int = 0
+
+
+@dataclass
 class Surface:
     """*SURFACE, NAME=..., TYPE=ELEMENT|NODE (manual CCX 2.23, 7.129)."""
     name: str
@@ -388,8 +424,11 @@ class INPModel:
     # Fase 7: *INITIAL CONDITIONS (tipo, alvo, dof, valor, linha) e *DAMPING Rayleigh (alpha, beta, linha)
     initial_conditions: List[Tuple[str, str, int, float, int]] = field(default_factory=list)
     rayleigh: Optional[Tuple[float, float, int]] = None
-    # Fase 9: *TIE
+    # Fase 9: *TIE e contato (*CONTACT PAIR, *SURFACE INTERACTION/BEHAVIOR, *CLEARANCE)
     ties: List[TieConstraint] = field(default_factory=list)
+    surface_interactions: Dict[str, SurfaceInteraction] = field(default_factory=dict)
+    contact_pairs: List[ContactPair] = field(default_factory=list)
+    clearances: List[ClearanceSpec] = field(default_factory=list)
 
 
 
@@ -600,6 +639,7 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
     """Le um arquivo .inp e retorna um INPModel."""
     model = INPModel()
     current_material = None
+    current_interaction = None
     current_step = None
     fc_record = FCParseRecord()
     model.fc_record = fc_record
@@ -1121,6 +1161,113 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
         if key == "INCLUDE":
             # O conteudo ja foi expandido por expand_includes(); so avanca o cabecalho.
             i += 1
+            continue
+
+        if key not in ("SURFACE BEHAVIOR", "FRICTION", "CONTACT DAMPING", "GAP CONDUCTANCE", "GAP HEAT GENERATION"):
+            current_interaction = None
+
+        if key == "SURFACE INTERACTION":
+            if current_step is not None:
+                raise FCProfileError(
+                    "L{0}: *SURFACE INTERACTION deve ser declarado antes de *STEP.".format(lineno)
+                )
+            iname = _param_val(line, "NAME")
+            if not iname:
+                raise FCProfileError("L{0}: *SURFACE INTERACTION sem parametro NAME=.".format(lineno))
+            si = SurfaceInteraction(name=iname, line=lineno)
+            model.surface_interactions[iname.upper()] = si
+            current_interaction = si
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                i += 1
+            continue
+
+        if key == "SURFACE BEHAVIOR":
+            if current_interaction is None:
+                raise FCProfileError(
+                    "L{0}: *SURFACE BEHAVIOR deve seguir imediatamente um *SURFACE INTERACTION.".format(lineno)
+                )
+            po = (_param_val(line, "PRESSURE-OVERCLOSURE") or "HARD").strip().upper()
+            i += 1
+            vals: List[float] = []
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    for tok in raw.split(","):
+                        tok = tok.strip()
+                        if tok:
+                            try:
+                                vals.append(float(tok))
+                            except ValueError as exc:
+                                raise FCProfileError(
+                                    "L{0}: *SURFACE BEHAVIOR valor invalido: '{1}'.".format(i + 1, tok)
+                                ) from exc
+                i += 1
+            current_interaction.behavior = SurfaceBehavior(
+                pressure_overclosure=po, values=vals, line=lineno
+            )
+            continue
+
+        if key == "CONTACT PAIR":
+            if current_step is not None:
+                raise FCProfileError(
+                    "L{0}: *CONTACT PAIR deve ser declarado antes de *STEP.".format(lineno)
+                )
+            iname = _param_val(line, "INTERACTION")
+            if not iname:
+                raise FCProfileError("L{0}: *CONTACT PAIR sem parametro INTERACTION=.".format(lineno))
+            ptype = (_param_val(line, "TYPE") or "NODE TO SURFACE").strip().upper()
+            ptype = " ".join(ptype.split())
+            small_sl = any(
+                " ".join(p.split("=", 1)[0].strip().upper().split()) == "SMALL SLIDING"
+                for p in keyword_params(line)
+            )
+            i += 1
+            n_cp = 0
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    parts = [p.strip() for p in raw.split(",") if p.strip()]
+                    if len(parts) < 2:
+                        raise FCProfileError(
+                            "L{0}: *CONTACT PAIR espera 'superficie_escrava, superficie_mestra'. Linha: {1}".format(
+                                i + 1, raw
+                            )
+                        )
+                    model.contact_pairs.append(ContactPair(
+                        interaction=iname,
+                        pair_type=ptype,
+                        slave_surface=parts[0],
+                        master_surface=parts[1],
+                        small_sliding=small_sl,
+                        line=lineno,
+                    ))
+                    n_cp += 1
+                i += 1
+            if n_cp == 0:
+                raise FCProfileError("L{0}: *CONTACT PAIR sem par de superficies.".format(lineno))
+            continue
+
+        if key == "CLEARANCE":
+            m_s = _param_val(line, "MASTER")
+            s_s = _param_val(line, "SLAVE")
+            v_s = _param_val(line, "VALUE")
+            if not m_s or not s_s or v_s is None:
+                raise FCProfileError(
+                    "L{0}: *CLEARANCE exige MASTER=, SLAVE= e VALUE=. Cartao: {1}".format(lineno, line)
+                )
+            try:
+                v_f = float(v_s)
+            except ValueError as exc:
+                raise FCProfileError(
+                    "L{0}: *CLEARANCE VALUE invalido: {1}".format(lineno, line)
+                ) from exc
+            model.clearances.append(ClearanceSpec(
+                master_surface=m_s, slave_surface=s_s, value=v_f, line=lineno
+            ))
+            i += 1
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                i += 1
             continue
 
         if key == "TIE":

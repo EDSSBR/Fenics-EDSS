@@ -559,3 +559,618 @@ def tie_constraint_rows(
                     row.append((dof_of(m_nid, d), -wf))
             rows.append(row)
     return rows
+
+
+# =============================================================================
+# Parte 2: *CONTACT PAIR (NODE TO SURFACE), *SURFACE INTERACTION,
+# *SURFACE BEHAVIOR (LINEAR / EXPONENTIAL) e *CLEARANCE
+# =============================================================================
+
+_GAUSS_Q4 = (
+    (-1.0 / math.sqrt(3.0), -1.0 / math.sqrt(3.0), 1.0),
+    ( 1.0 / math.sqrt(3.0), -1.0 / math.sqrt(3.0), 1.0),
+    ( 1.0 / math.sqrt(3.0),  1.0 / math.sqrt(3.0), 1.0),
+    (-1.0 / math.sqrt(3.0),  1.0 / math.sqrt(3.0), 1.0),
+)
+_GAUSS_T3 = (
+    (1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0),
+    (2.0 / 3.0, 1.0 / 6.0, 1.0 / 6.0),
+    (1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0),
+)
+
+
+def _face_nodal_areas(face: SurfaceFace) -> np.ndarray:
+    """Area tributaria positiva de cada no da face (soma = area exata da face)."""
+    ft = face.face_type
+    coords = face.coords
+    if ft == "T3":
+        area = 0.5 * float(np.linalg.norm(np.cross(coords[1] - coords[0], coords[2] - coords[0])))
+        return np.full(3, area / 3.0, dtype=np.float64)
+    if ft == "Q4":
+        areas = np.zeros(4, dtype=np.float64)
+        for xi, eta, w in _GAUSS_Q4:
+            N, dxi, deta = face_shape("Q4", xi, eta)
+            jac = float(np.linalg.norm(np.cross(dxi @ coords, deta @ coords)))
+            areas += w * jac * N
+        return areas
+    if ft == "T6":
+        total_area = 0.0
+        for xi, eta, w in _GAUSS_T3:
+            _, dxi, deta = face_shape("T6", xi, eta)
+            total_area += w * float(np.linalg.norm(np.cross(dxi @ coords, deta @ coords)))
+        # Pesos positivos (soma = 1): 1/12 nos cantos, 1/4 nos meios de aresta
+        return total_area * np.array([1.0/12.0, 1.0/12.0, 1.0/12.0, 0.25, 0.25, 0.25], dtype=np.float64)
+    if ft == "Q8":
+        total_area = 0.0
+        for xi, eta, w in _GAUSS_Q4:
+            _, dxi, deta = face_shape("Q8", xi, eta)
+            total_area += w * float(np.linalg.norm(np.cross(dxi @ coords, deta @ coords)))
+        # Pesos positivos (soma = 1): 1/12 nos cantos, 1/6 nos meios de aresta
+        return total_area * np.array(
+            [1.0/12.0, 1.0/12.0, 1.0/12.0, 1.0/12.0, 1.0/6.0, 1.0/6.0, 1.0/6.0, 1.0/6.0],
+            dtype=np.float64,
+        )
+    raise FCProfileError(f"Tipo de face nao suportado para area tributaria: {ft}")
+
+
+def compute_slave_areas(model, slave_surface: str) -> Dict[int, float]:
+    """Area tributaria A_s por no escravo (TYPE=ELEMENT ou TYPE=NODE)."""
+    surfs_up = {k.upper(): v for k, v in model.surfaces.items()}
+    sf = surfs_up.get(slave_surface.upper())
+    if sf is None:
+        raise FCProfileError(f"*SURFACE escrava inexistente: '{slave_surface}'.")
+
+    areas: Dict[int, float] = {}
+    if sf.surf_type == "ELEMENT":
+        for face in extract_surface_faces(model, slave_surface):
+            fa = _face_nodal_areas(face)
+            for nid, a in zip(face.nodes, fa):
+                areas[nid] = areas.get(nid, 0.0) + float(a)
+        return areas
+
+    # TYPE=NODE: como no CCX, acumula areas das faces externas que contem o no
+    s_nodes = extract_surface_nodes(model, slave_surface)
+    s_set = set(s_nodes)
+    face_count: Dict[Tuple[int, ...], int] = {}
+    face_objs: Dict[Tuple[int, ...], SurfaceFace] = {}
+    for eid, el in model.elements.items():
+        if not any(int(n) in s_set for n in el.nodes):
+            continue
+        fmap = ELEMENT_FACES.get(el.type.upper())
+        if fmap is None:
+            continue
+        ecentroid = np.mean([_node_xyz(model.nodes[int(nid)]) for nid in el.nodes], axis=0, dtype=np.float64)
+        for fl, (ftype, lidx) in fmap.items():
+            fnodes = tuple(int(el.nodes[k]) for k in lidx)
+            n_c = 3 if ftype in ("T3", "T6") else 4
+            key = tuple(sorted(fnodes[:n_c]))
+            face_count[key] = face_count.get(key, 0) + 1
+            if key not in face_objs and any(n in s_set for n in fnodes):
+                fcoords = np.array([_node_xyz(model.nodes[nid]) for nid in fnodes], dtype=np.float64)
+                face_objs[key] = SurfaceFace(
+                    elem_id=int(eid), face_label=fl, face_type=ftype,
+                    nodes=fnodes, coords=fcoords, elem_centroid=ecentroid,
+                    bbox_min=fcoords.min(axis=0), bbox_max=fcoords.max(axis=0),
+                )
+    for key, cnt in face_count.items():
+        if cnt == 1 and key in face_objs:
+            face = face_objs[key]
+            fa = _face_nodal_areas(face)
+            for nid, a in zip(face.nodes, fa):
+                if nid in s_set:
+                    areas[nid] = areas.get(nid, 0.0) + float(a)
+    for nid in s_nodes:
+        if areas.get(nid, 0.0) <= 0.0:
+            areas[nid] = 1.0
+    return areas
+
+
+def eval_pressure_overclosure(behavior, h: float) -> Tuple[float, float]:
+    """Avalia (p, dp/dh) para overclosure h (h > 0 = penetracao)."""
+    po = behavior.pressure_overclosure.upper()
+    vals = behavior.values
+    if po == "LINEAR":
+        K = float(vals[0])
+        if h > 0.0:
+            return K * h, K
+        return 0.0, 0.0
+    if po == "EXPONENTIAL":
+        c0 = float(vals[0])
+        p0 = float(vals[1])
+        beta = math.log(100.0) / c0
+        arg = beta * h
+        if arg < -40.0:
+            return 0.0, 0.0
+        if arg > 40.0:
+            # Linearizacao suave acima de arg=40 para evitar overflow em passos de tentativa
+            e40 = math.exp(40.0)
+            p = p0 * e40 * (1.0 + (arg - 40.0))
+            return p, p0 * e40 * beta
+        p = p0 * math.exp(arg)
+        return p, beta * p
+    raise FCProfileError(f"PRESSURE-OVERCLOSURE={po} nao suportado.")
+
+
+def _eval_amplitude(model, amp_name: Optional[str], t_step: float, t_total_before: float, period: float) -> float:
+    """Avalia *AMPLITUDE em t_step; sem amplitude, rampa linear t_step / period."""
+    if not amp_name:
+        return t_step / period if period > 0.0 else 1.0
+    amps_up = {k.upper(): v for k, v in getattr(model, "amplitudes", {}).items()}
+    amp = amps_up.get(amp_name.upper())
+    if amp is None:
+        raise FCProfileError(f"*AMPLITUDE inexistente: '{amp_name}'.")
+    t_eval = t_step if amp.time_mode == "STEP TIME" else (t_total_before + t_step)
+    pts = amp.points
+    if t_eval <= pts[0][0]:
+        return float(pts[0][1])
+    if t_eval >= pts[-1][0]:
+        return float(pts[-1][1])
+    for k in range(len(pts) - 1):
+        t0, v0 = pts[k]
+        t1, v1 = pts[k + 1]
+        if t0 <= t_eval <= t1:
+            if t1 <= t0:
+                return float(v1)
+            frac = (t_eval - t0) / (t1 - t0)
+            return float(v0 + frac * (v1 - v0))
+    return float(pts[-1][1])
+
+
+def _assemble_step_loads_at_time(
+    ctx, model, step, n_ext: int, n_solid: int, solid_map, dof_of, rot_nodes_set,
+    t_step: float, t_total_before: float, period: float
+) -> Tuple[np.ndarray, Dict[str, float]]:
+    """Monta vetor de forcas externas f_ext no instante t_step do passo."""
+    from dolfinx.fem.petsc import assemble_vector
+    from fc_assembly import apply_cloads
+    from inp_parser import SurfaceLoad
+
+    b_sol = assemble_vector(ctx.L_compiled)
+    b_sol.set(0.0)
+
+    class _StepView:
+        pass
+
+    # CLOADs escalados pela amplitude ou rampa linear
+    scaled_solid_cloads = []
+    scaled_aux_cloads = []
+    for cl in step.loads:
+        fac = _eval_amplitude(model, getattr(cl, "amplitude", None), t_step, t_total_before, period)
+        scl = type(cl)(cl.node, cl.dof, cl.value * fac)
+        if cl.node in solid_map:
+            scaled_solid_cloads.append(scl)
+        else:
+            scaled_aux_cloads.append(scl)
+
+    sv = _StepView()
+    sv.loads = scaled_solid_cloads
+    applied = apply_cloads(ctx.V, b_sol, model, sv, True)
+
+    if getattr(step, "body_loads", None):
+        from fc_body import apply_body_loads
+        dens = getattr(model, "density_resolution", None) or {}
+        sv_b = _StepView()
+        sv_b.body_loads = []
+        for bl in step.body_loads:
+            fac = _eval_amplitude(model, getattr(bl, "amplitude", None), t_step, t_total_before, period)
+            sv_b.body_loads.append(type(bl)(
+                bl.target, bl.kind, bl.magnitude * fac, bl.direction, bl.point, bl.elements, None, bl.line
+            ))
+        b_app = apply_body_loads(ctx, b_sol, model, sv_b, dens.get("rho_by_element", {}))
+        for k in ("Fx", "Fy", "Fz"):
+            applied[k] += b_app["F"][k]
+
+    if step.dloads:
+        from fc_pressure import apply_pressure_loads
+        sv_p = _StepView()
+        sv_p.dloads = []
+        for dl in step.dloads:
+            fac = _eval_amplitude(model, getattr(dl, "amplitude", None), t_step, t_total_before, period)
+            sv_p.dloads.append(SurfaceLoad(dl.elset, dl.face, dl.value * fac))
+        p_app = apply_pressure_loads(ctx, b_sol, model, sv_p)
+        for k in ("Fx", "Fy", "Fz"):
+            applied[k] += p_app["F"][k]
+
+    f_ext = np.zeros(n_ext, dtype=np.float64)
+    f_ext[:n_solid] = b_sol.getArray(readonly=True)
+    b_sol.destroy()
+
+    for cl in scaled_aux_cloads:
+        d = dof_of(cl.node, cl.dof)
+        f_ext[d] += cl.value
+        if cl.node not in rot_nodes_set:
+            applied["F" + "xyz"[cl.dof - 1]] += cl.value
+
+    return f_ext, applied
+
+
+def run_contact_static_step(
+    model,
+    step,
+    output_base: str,
+    ctx,
+    prev_state: Optional[Dict] = None,
+    solver: str = "lu",
+    rtol: float = 1e-10,
+    auto_lu_max_dofs: int = 0,
+    debug: int = 0,
+):
+    """Resolve passo *STATIC com *CONTACT PAIR (NODE TO SURFACE) por Newton ativo incremental."""
+    import csv
+    import json
+    from scipy import sparse
+    from dolfinx import fem
+    from dolfinx.fem.petsc import assemble_matrix
+    from fc_constraints import (
+        _build_node_maps,
+        _assemble_springs,
+        _collect_constraint_rows,
+        _solve_reduced_petsc,
+        build_transformation,
+        transform_node_map,
+        transform_axes,
+    )
+    from run_from_inp import _write_fc_linear_fields
+
+    V = ctx.V
+    n_solid, n_ext, solid_map, _aux_nodes, aux_map, rb_auto_nodes, dof_of, coords_of = _build_node_maps(ctx, model, step)
+
+    # 1. Monta K_ext (elastica + molas) uma unica vez
+    A_sol = assemble_matrix(ctx.a_form)
+    A_sol.assemble()
+    ai, aj, av = A_sol.getValuesCSR()
+    if n_ext > n_solid:
+        indptr_ext = np.empty(n_ext + 1, dtype=ai.dtype)
+        indptr_ext[: n_solid + 1] = ai
+        indptr_ext[n_solid + 1 :] = ai[-1]
+    else:
+        indptr_ext = ai
+    K_solid_ext = sparse.csr_matrix((av.copy(), aj.copy(), indptr_ext), shape=(n_ext, n_ext))
+    A_sol.destroy()
+
+    K_sp, spring1_ground, _spring2, _n_sp = _assemble_springs(model, n_ext, dof_of, coords_of)
+    K_ext = (K_solid_ext + K_sp).tocsr()
+
+    # 2. Prepara restricoes lineares (*EQUATION, *RIGID BODY, *TIE)
+    eq_rows_base, rot_nodes_set = _collect_constraint_rows(model, step, rb_auto_nodes, dof_of, coords_of)
+    equation_info = [
+        (int(eq.line), int(eq.terms[0][0]), int(eq.terms[0][1]))
+        for eq in getattr(step, "equations", [])
+    ]
+
+    # 3. Prepara pares de contato (faces mestras, nos escravos, areas, folgas *CLEARANCE)
+    interactions_up = {k.upper(): v for k, v in model.surface_interactions.items()}
+    clearance_map: Dict[Tuple[str, str], float] = {}
+    for cl_spec in getattr(model, "clearances", []) or []:
+        clearance_map[(cl_spec.slave_surface.upper(), cl_spec.master_surface.upper())] = float(cl_spec.value)
+
+    pair_data = []
+    for cp in model.contact_pairs:
+        inter = interactions_up[cp.interaction.upper()]
+        beh = inter.behavior
+        m_faces = extract_surface_faces(model, cp.master_surface)
+        s_nodes = extract_surface_nodes(model, cp.slave_surface)
+        s_areas = compute_slave_areas(model, cp.slave_surface)
+        cl_val = clearance_map.get((cp.slave_surface.upper(), cp.master_surface.upper()), 0.0)
+        # Projecao inicial de cada no escravo na superficie mestra
+        slave_entries = []
+        for s_nid in s_nodes:
+            if s_nid not in solid_map:
+                continue
+            x_s = np.array(_node_xyz(model.nodes[s_nid]), dtype=np.float64)
+            hit = _find_closest_face(x_s, m_faces, max_tol=None)
+            if hit is None:
+                continue
+            face, xi, eta, x_p, dist, N, normal = hit
+            if s_nid in face.nodes:
+                continue
+            # Gap inicial com sinal: positivo = separado, negativo = penetracao inicial
+            g0_geom = float(np.dot(x_s - x_p, normal))
+            # Se *CLEARANCE foi especificado, substitui/desloca a folga inicial como no CCX
+            if (cp.slave_surface.upper(), cp.master_surface.upper()) in clearance_map:
+                g0 = cl_val
+            else:
+                g0 = g0_geom
+            # Vetor de restricao w (u_rel_n = w^T u)
+            w_dofs: List[int] = [dof_of(s_nid, 1), dof_of(s_nid, 2), dof_of(s_nid, 3)]
+            w_vals: List[float] = [float(normal[0]), float(normal[1]), float(normal[2])]
+            for m_nid, weight in zip(face.nodes, N):
+                wf = float(weight)
+                if abs(wf) > 1e-12:
+                    w_dofs.extend([dof_of(m_nid, 1), dof_of(m_nid, 2), dof_of(m_nid, 3)])
+                    w_vals.extend([-wf * float(normal[0]), -wf * float(normal[1]), -wf * float(normal[2])])
+            slave_entries.append({
+                "slave_node": s_nid,
+                "area": float(s_areas.get(s_nid, 1.0)),
+                "g0": g0,
+                "w_dofs": np.array(w_dofs, dtype=np.int32),
+                "w_vals": np.array(w_vals, dtype=np.float64),
+                "master_nodes": face.nodes,
+            })
+        pair_data.append({
+            "pair": cp,
+            "behavior": beh,
+            "slaves": slave_entries,
+        })
+
+    # 4. Incrementos de tempo (*STATIC)
+    inc_cfg = step.static_increments or [1.0, 1.0]
+    dt0 = float(inc_cfg[0]) if len(inc_cfg) >= 1 and inc_cfg[0] > 0 else 1.0
+    period = float(inc_cfg[1]) if len(inc_cfg) >= 2 and inc_cfg[1] > 0 else 1.0
+    dt_min = float(inc_cfg[2]) if len(inc_cfg) >= 3 and inc_cfg[2] > 0 else min(1e-5 * period, dt0 * 1e-3)
+    dt_max = float(inc_cfg[3]) if len(inc_cfg) >= 4 and inc_cfg[3] > 0 else period
+    t_total_before = float(getattr(step, "start_time", 0.0) or 0.0)
+
+    boundary = step.boundary if step.boundary is not None else model.boundary
+    tnodes = transform_node_map(model) if getattr(model, "transforms", None) else {}
+
+    def _build_T_at_time(t_step: float):
+        dirichlet: Dict[int, float] = {}
+        local_rows: List[List[Tuple[int, float]]] = []
+        local_rhs: List[float] = []
+        solid_constrained_rows: List[Tuple[int, int, int]] = []
+        for bc in boundary:
+            fac = _eval_amplitude(model, getattr(bc, "amplitude", None), t_step, t_total_before, period)
+            bval = float(bc.value) * fac
+            if int(bc.node) in tnodes and 1 <= int(bc.dof) <= 3:
+                R = transform_axes(tnodes[int(bc.node)], coords_of(int(bc.node)))
+                e = R[:, int(bc.dof) - 1]
+                local_rows.append([(dof_of(bc.node, k + 1), float(e[k])) for k in range(3) if abs(e[k]) > 1e-15])
+                local_rhs.append(bval)
+                continue
+            d = dof_of(bc.node, bc.dof)
+            dirichlet[d] = bval
+            if d < n_solid:
+                solid_constrained_rows.append((int(bc.node), int(bc.dof - 1), int(d)))
+        if not dirichlet and not spring1_ground and not local_rows:
+            raise RuntimeError(
+                "Recusado: sistema sem DOFs prescritos (*BOUNDARY) nem molas aterradas (SPRING1)."
+            )
+        all_rows = list(eq_rows_base) + local_rows
+        all_rhs = [0.0] * len(eq_rows_base) + local_rhs
+        T_mat, u0_vec, ind_dofs = build_transformation(
+            n_ext, all_rows, dirichlet, equation_info=equation_info, eq_rhs=all_rhs
+        )
+        return T_mat, u0_vec, ind_dofs, dirichlet, solid_constrained_rows
+
+    def _assemble_contact(u_vec: np.ndarray, touch_active: bool = False):
+        f_c = np.zeros(n_ext, dtype=np.float64)
+        rows_k: List[int] = []
+        cols_k: List[int] = []
+        vals_k: List[float] = []
+        active_sig: List[bool] = []
+        node_records = []
+        total_fn = 0.0
+        max_p = 0.0
+        max_h = 0.0
+        n_active = 0
+
+        for pd in pair_data:
+            beh = pd["behavior"]
+            pname = f"{pd['pair'].slave_surface}->{pd['pair'].master_surface}"
+            for se in pd["slaves"]:
+                wd = se["w_dofs"]
+                wv = se["w_vals"]
+                g = se["g0"] + float(np.dot(wv, u_vec[wd]))
+                h = -g
+                p, dp_dh = eval_pressure_overclosure(beh, h)
+                if touch_active and beh.pressure_overclosure.upper() == "LINEAR" and h >= -1e-12 and dp_dh == 0.0:
+                    dp_dh = float(beh.values[0])
+                is_act = (p > 0.0 or dp_dh > 0.0)
+                active_sig.append(h > 0.0)
+                fn = se["area"] * p
+                if is_act:
+                    n_active += 1
+                    total_fn += fn
+                    if p > max_p:
+                        max_p = p
+                    if h > max_h:
+                        max_h = h
+                    f_c[wd] -= fn * wv
+                    k_eff = se["area"] * dp_dh
+                    if k_eff > 0.0:
+                        nd_w = len(wd)
+                        for a in range(nd_w):
+                            va = k_eff * wv[a]
+                            da = int(wd[a])
+                            for b in range(nd_w):
+                                rows_k.append(da)
+                                cols_k.append(int(wd[b]))
+                                vals_k.append(va * wv[b])
+                node_records.append({
+                    "pair": pname,
+                    "slave_node": se["slave_node"],
+                    "area": se["area"],
+                    "gap": g,
+                    "overclosure": h,
+                    "cpress": p,
+                    "fn": fn,
+                    "active": bool(h > 0.0),
+                })
+        K_c = sparse.coo_matrix((vals_k, (rows_k, cols_k)), shape=(n_ext, n_ext)).tocsr()
+        return f_c, K_c, tuple(active_sig), node_records, n_active, total_fn, max_p, max_h
+
+    # Estado inicial (herda do passo anterior se houver)
+    u_cur = np.zeros(n_ext, dtype=np.float64)
+    if prev_state and prev_state.get("u_ext") is not None and len(prev_state["u_ext"]) == n_ext:
+        u_cur = prev_state["u_ext"].copy()
+
+    solver_used = 'lu' if (solver == 'auto' and n_ext < (auto_lu_max_dofs or 30000)) else ('cg-gamg' if solver == 'auto' else solver)
+    inc_history = []
+    t_cur = 0.0
+    dt = min(dt0, period)
+    inc_num = 0
+    last_solver_info = {}
+    last_node_records = []
+    last_f_ext = np.zeros(n_ext, dtype=np.float64)
+    last_f_c = np.zeros(n_ext, dtype=np.float64)
+    last_applied = {"Fx": 0.0, "Fy": 0.0, "Fz": 0.0}
+    last_dirichlet: Dict[int, float] = {}
+    last_solid_bc_rows: List[Tuple[int, int, int]] = []
+
+    while t_cur < period - 1e-12 * period:
+        dt = min(dt, period - t_cur, dt_max)
+        t_try = t_cur + dt
+        if abs(t_try - period) < 1e-12 * period:
+            t_try = period
+
+        T_mat, u0_vec, ind_dofs, dirichlet, solid_bc_rows = _build_T_at_time(t_try)
+        f_ext, applied = _assemble_step_loads_at_time(
+            ctx, model, step, n_ext, n_solid, solid_map, dof_of, rot_nodes_set,
+            t_try, t_total_before, period
+        )
+        # Chute inicial u_ind a partir do incremento anterior
+        u_ind = u_cur[ind_dofs].copy() if len(ind_dofs) > 0 else np.zeros(0, dtype=np.float64)
+        u_trial = T_mat @ u_ind + u0_vec
+
+        f_red_norm = float(np.linalg.norm(T_mat.T @ f_ext)) if len(ind_dofs) > 0 else 0.0
+        tol_res = max(1e-8 * f_red_norm, 1e-9)
+
+        converged = False
+        prev_sig = None
+        newton_iters = 0
+        for it in range(1, 51):
+            newton_iters = it
+            f_c, K_c, sig, node_recs, n_act, tot_fn, max_p, max_h = _assemble_contact(u_trial, touch_active=(it == 1))
+            r_ext = f_ext - (K_ext @ u_trial) - f_c
+            r_red = T_mat.T @ r_ext
+            r_norm = float(np.linalg.norm(r_red))
+            if r_norm <= tol_res and (prev_sig is None or sig == prev_sig or it > 1):
+                # Verifica uma segunda vez se o conjunto ativo nao mudou
+                if prev_sig == sig or it == 1 and r_norm <= tol_res:
+                    converged = True
+                    break
+
+            K_red = (T_mat.T @ (K_ext + K_c) @ T_mat).tocsr()
+            du_ind, s_info = _solve_reduced_petsc(K_red, r_red, solver_used, rtol, debug=0)
+            last_solver_info = s_info
+
+            # Busca de linha simples (backtracking) para EXPONENTIAL ou mudanca de conjunto ativo
+            alpha = 1.0
+            best_u_ind = u_ind + du_ind
+            best_u = T_mat @ best_u_ind + u0_vec
+            f_c_n, _, sig_n, _, _, _, _, _ = _assemble_contact(best_u)
+            r_n = float(np.linalg.norm(T_mat.T @ (f_ext - (K_ext @ best_u) - f_c_n)))
+            if r_n > 2.0 * r_norm and it > 2:
+                for step_a in (0.5, 0.25, 0.1):
+                    cand_ind = u_ind + step_a * du_ind
+                    cand_u = T_mat @ cand_ind + u0_vec
+                    fc_c, _, _, _, _, _, _, _ = _assemble_contact(cand_u)
+                    rc = float(np.linalg.norm(T_mat.T @ (f_ext - (K_ext @ cand_u) - fc_c)))
+                    if rc < r_n:
+                        r_n = rc
+                        alpha = step_a
+                        best_u_ind = cand_ind
+                        best_u = cand_u
+
+            u_ind = best_u_ind
+            u_trial = best_u
+            prev_sig = sig
+
+            if r_n <= tol_res and sig_n == sig:
+                f_c, K_c, sig, node_recs, n_act, tot_fn, max_p, max_h = _assemble_contact(u_trial)
+                converged = True
+                break
+
+        if not converged:
+            if dt * 0.5 >= dt_min:
+                dt *= 0.5
+                if debug:
+                    print(f"[fc_contact] cutback dt -> {dt:.6g} em t={t_try:.6g}")
+                continue
+            raise FCProfileError(
+                f"Contato nao convergiu em t={t_try:.6g} apos 50 iteracoes (dt_min={dt_min:.6g})."
+            )
+
+        inc_num += 1
+        t_cur = t_try
+        u_cur = u_trial
+        last_node_records = node_recs
+        last_f_ext = f_ext
+        last_f_c = f_c
+        last_applied = applied
+        last_dirichlet = dirichlet
+        last_solid_bc_rows = solid_bc_rows
+
+        # Reacoes nos nos prescritos neste incremento
+        rf_all = (K_ext @ u_cur) + f_c - f_ext
+        rx = ry = rz = 0.0
+        for d_idx in dirichlet:
+            if d_idx < n_solid:
+                comp = d_idx % 3
+                if comp == 0:
+                    rx += float(rf_all[d_idx])
+                elif comp == 1:
+                    ry += float(rf_all[d_idx])
+                else:
+                    rz += float(rf_all[d_idx])
+        inc_history.append({
+            "increment": inc_num,
+            "time": t_cur,
+            "newton_iters": newton_iters,
+            "n_active": n_act,
+            "total_contact_force": tot_fn,
+            "max_cpress": max_p,
+            "max_overclosure": max_h,
+            "applied_F": {"Fx": applied["Fx"], "Fy": applied["Fy"], "Fz": applied["Fz"]},
+            "reactions": {"Rx": rx, "Ry": ry, "Rz": rz},
+        })
+        if debug:
+            print(
+                f"[fc_contact] inc {inc_num} t={t_cur:.6g}: iters={newton_iters}, "
+                f"active={n_act}, Fn={tot_fn:.6g}, max_CPRESS={max_p:.6g}, "
+                f"R=({rx:.4g}, {ry:.4g}, {rz:.4g})"
+            )
+
+    # 5. Preenche Function uh e escreve campos padrao + artefatos de contato
+    uh = fem.Function(V, name="U")
+    uh.x.array[:n_solid] = u_cur[:n_solid]
+    uh.x.scatter_forward()
+
+    # Monta b_ext_eff = f_ext - f_c como PETSc Vec para _write_fc_linear_fields
+    # Assim K_solid * u - b_ext_eff = K_solid * u + f_c - f_ext = RF exato.
+    from dolfinx.fem.petsc import assemble_vector
+    b_ext = assemble_vector(ctx.L_compiled)
+    b_ext.set(0.0)
+    b_ext.getArray()[:] = last_f_ext[:n_solid] - last_f_c[:n_solid]
+
+    extra = _write_fc_linear_fields(
+        ctx.domain, uh, ctx.v, ctx.sigma, ctx.epsilon, b_ext, ctx.a_form,
+        model, output_base, debug,
+        constrained_rows=last_solid_bc_rows,
+        applied=last_applied,
+        ctx=ctx,
+    )
+    b_ext.destroy()
+
+    # Escreve artefatos de contato (<output_base>_contact.json e .csv)
+    cjson_path = f"{output_base}_contact.json"
+    ccsv_path = f"{output_base}_contact.csv"
+    contact_summary = {
+        "n_pairs": len(pair_data),
+        "n_increments": inc_num,
+        "increments": inc_history,
+        "final_nodes": last_node_records,
+    }
+    with open(cjson_path, "w", encoding="utf-8") as f:
+        json.dump(contact_summary, f, indent=2)
+    with open(ccsv_path, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["pair", "slave_node", "area", "gap", "overclosure", "cpress", "fn", "active"])
+        for nr in last_node_records:
+            w.writerow([
+                nr["pair"], nr["slave_node"], f"{nr['area']:.10g}",
+                f"{nr['gap']:.10g}", f"{nr['overclosure']:.10g}",
+                f"{nr['cpress']:.10g}", f"{nr['fn']:.10g}", int(nr["active"]),
+            ])
+
+    extra["analysis"] = "static"
+    extra["contact"] = contact_summary
+    extra["solver"] = last_solver_info
+    extra.setdefault("artifacts", []).extend([cjson_path, ccsv_path])
+
+    if prev_state is not None:
+        prev_state["u"] = uh
+        prev_state["u_ext"] = u_cur.copy()
+
+    return uh, extra
