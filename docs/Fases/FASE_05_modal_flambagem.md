@@ -95,3 +95,65 @@ Referência executada no mesmo ambiente com a imagem `ubuntu-calculix:condaforge
 2. **`0020 - SPRING_FREQUENCY_spring3` original:** o passo 1 do deck original traz `*STEP, NLGEOM` com `SPRINGA` e `*EQUATION`, combinação recusada na Fase 2 (molas/equações com NLGEOM ficam para a Fase 8). Removendo `NLGEOM` do passo 1, os dois passos rodam e o passo 2 (`*FREQUENCY`) bate com `spring3.dat.ref` na precisão de impressão.
 3. **`C3D20R` em malha 1×1 na seção transversal:** devido à integração reduzida 2×2×2, uma única camada de elementos `C3D20R` apresenta modos de ampulheta (também visíveis no próprio CCX em `buckle_c3d20r`). Com malha `>= 2×2` na seção transversal, tanto `*FREQUENCY` quanto `*BUCKLE` batem com o CCX com erro `2,5e-7` e `MAC = 1,0000000`.
 4. **Rebase futuro:** a branch `fase5` partiu de `0be51ed` (Fases 0–3). Quando a Fase 4 (`fase4`) entrar em `dev`, `fase5` deverá ser rebaseada sobre o novo `dev` (atenção à compatibilidade de `StaticContext` com materiais ortotrópicos/anisotrópicos e `*ORIENTATION`/`*TRANSFORM` da F4).
+
+---
+
+## 6. Parecer do Luiz sobre 4cd0b81 e correções (30/12/2026)
+
+**Parecer:** APROVADA COM RESSALVA. Frequências, modos e fatores de flambagem batem com o CCX 2.23. Duas correções pedidas antes do merge.
+
+**Rebase:** fase5 rebaseada sobre dev 9aa0a1f (F4 + F4.1). Conflitos em docs/PLANO_AGILE_CARTAS_CCX.md (mantida a linha da F4 implementada e a linha da F5 implementada) e em src/inp_capabilities.py (mantidos ORIENTATION/TRANSFORM e GLOBAL em *NODE FILE/*EL FILE/*NODE PRINT/*EL PRINT da F4/F4.1, e acrescentados FREQUENCY/BUCKLE e o parâmetro FREQUENCY de impressão da F5). A F4.1 (cauchy_stress_local/strain_local, GLOBAL por passo) foi preservada.
+
+### 6.1 Ressalva 2 — participação e massa efetiva rotacional em torno da origem global (corrigida)
+
+O código calculava os vetores de corpo rígido RX, RY e RZ em torno do centro de massa. O effectivemodalmass.f do CCX usa a **origem global**. Agora u = omega x x, com x medido a partir da origem global; o centro de massa continua apenas informado no manifesto. **A participação rotacional segue o CCX (origem global).**
+
+Viga engastada C3D8 (f5-proto/val/ccx_freq_c3d8), fatores de participação:
+
+| Modo | Grandeza | CCX 2.23 | Fenics-EDSS |
+|---|---|---:|---:|
+| 1 | RX | 0,04554641 | 0,04557891 |
+| 1 | RY | ~0 | ~0 |
+| 1 | RZ | −0,5527305 | −0,5527387 |
+| 2 | RY | 0,5530481 | −0,5530598 (sinal do modo) |
+| — | massa efetiva total RX / RY / RZ | 0,007150827 / 0,3182202 / 0,3169307 | 0,007150827 / 0,3182202 / 0,3169307 |
+
+(O valor −0,5909 citado no parecer refere-se ao deck de viga usado pelo Luiz; neste deck de referência o modo 1 tem RZ = −0,5527, e a coincidência com o CCX vale para as três rotações.)
+
+### 6.2 Ressalva 1 — fallback GHIEP do *BUCKLE (parte obrigatória corrigida)
+
+Deck f5-proto/val/ccx_buckle_c3d20r/buckle_c3d20r.inp (coluna 200×10×10, C3D20R, 8 elementos, 1×1 na seção). Antes: exit 0, status ok, sem fatores, manifesto GHEP-buckle.
+
+Agora:
+- cada tentativa do eigensolver fica registrada em solver_info.solver_attempts (solver, convergidos, razão ou erro) e solver_info.fallback_used; solver_info.problem traz o solver efetivamente usado;
+- a troca GHEP para GHIEP+SINVERT é impressa no log ([F5 *BUCKLE] ...);
+- se nenhuma tentativa convergir, o job sai com **exit 2** (FCProfileError, D1) e mensagem clara; run_status.json fica failed.
+
+Resultado obtido (antes do rebase; repetir depois):
+
+    [F5 *BUCKLE] GHEP nao convergiu (SystemError: ... returned a result with an exception set); fallback para GHIEP+SINVERT.
+    [F5 *BUCKLE] tentativa GHIEP-buckle (ST=SINVERT, alvo 0): convergiu 0, razao -3
+    ERRO INP: Passo *BUCKLE: nenhum fator de flambagem convergiu em 2 tentativa(s) ... Resultado recusado (D1) ...
+    exit=2
+
+**Pendente (ideal, não obrigatório):** chegar aos fatores do CCX nesse deck. CCX 2.23 nesse deck: 1,835306 / 8,629008 / 10,89973 / 96,73709. Os valores 2,610099 / 4,808073 / 10,22688 / 10,89973 citados no parecer não correspondem a este deck; o deck do Luiz não foi localizado. Não foram tentados outros shifts/ST por limite de tempo.
+
+### 6.3 Backlog do parecer (não bloqueia o merge)
+
+3. Participação translacional em C3D8: difere do CCX de 4e-4 a 2,1% nos modos 6 e 8 da viga; o cálculo independente do Luiz com massa consistente bate com o Fenics-EDSS. Investigar que massa o CCX usa nessa conta e documentar.
+4. Com *RIGID BODY, a participação do CCX não fecha com os próprios modos dele (Y = 1,26e-2 num modo de flexão em Z). Divergência conhecida.
+5. Na faixa em Hz, o CCX lista a participação de todos os modos calculados; hoje listamos só os modos da faixa. Alinhar ou documentar.
+6. Saída .dat/.frd no formato do CCX fica para uma fase futura.
+7. O memorial passa a dizer que a participação rotacional segue o CCX (origem global) — feito na seção 6.1.
+
+Tentativas extras (cópias temporárias, não incorporadas; limite de 4 tentativas):
+- GHIEP+SINVERT com alvo 2: converge 17 pares, mas os menores são ~1e-10 (modos espúrios de energia quase nula) e depois 10,89973 (duplo) e 96,74274 (duplo); 1,835306 e 8,629008 não aparecem.
+- GHIEP denso (LAPACK, espectro completo, 288 DOFs livres): menores valores não nulos 10,89816 / 10,90207 / 96,68055 / 96,78469; também não há 1,835306 nem 8,629008. Portanto, com a formulação atual de K_g, esses dois fatores do CCX não aparecem como autovalores; fica para investigação posterior. Mantida a saída de erro explícito (exit 2).
+
+### 6.4 Verificação após o rebase (commit das correções sobre 9aa0a1f)
+
+- Suíte completa no Docker (edss/fenicsx:dev): **295 passed**, 0 failed.
+- Regressão 0001–0008: 8/8 exit 0, idênticos à linha de base (steps_exact=True, different_files=[]).
+- Rodas (--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10): ALWHEEL u_max = 1.5246356158785555; RODAGEN u_max = 0.35310747627628364; idênticas.
+- C3D20R 1×1: exit 2 com a mensagem de recusa; viga C3D8: participação rotacional igual à da seção 6.1.
+- Sem merge e sem push; aguarda reconferência do Luiz (pontos 1 e 2).
