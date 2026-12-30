@@ -360,8 +360,9 @@ def validate_capabilities(model) -> None:
                           "automaticamente); use DIRECT com incremento fixo. Cartao: {1}".format(lineno, header.strip()))
         if key == "INITIAL CONDITIONS":
             ic_t = " ".join((_param_val(header, "TYPE") or "").upper().split())
-            if ic_t != "TEMPERATURE":
-                errors.append("L{0}: *INITIAL CONDITIONS, TYPE={1} nao implementado (so TYPE=TEMPERATURE). Cartao: {2}".format(
+            # Fase 7: DISPLACEMENT e VELOCITY sao validados adiante (so em dinamica).
+            if ic_t not in ("TEMPERATURE", "DISPLACEMENT", "VELOCITY"):
+                errors.append("L{0}: *INITIAL CONDITIONS, TYPE={1} nao implementado (TYPE=TEMPERATURE, DISPLACEMENT ou VELOCITY). Cartao: {2}".format(
                     lineno, ic_t or "(ausente)", header.strip()))
 
     if "PHYSICAL CONSTANTS" in keys_seen and any(

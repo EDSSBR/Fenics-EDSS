@@ -953,8 +953,10 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
             i += 1
             continue
 
-        if key == "INITIAL CONDITIONS":
-            ic_type = (_param_val(line, "TYPE") or "").upper()
+        if key == "INITIAL CONDITIONS" and (_param_val(line, "TYPE") or "").upper() == "TEMPERATURE":
+            # Fase 6: temperatura inicial. Os demais tipos (DISPLACEMENT, VELOCITY)
+            # seguem para o tratamento da Fase 7, mais abaixo.
+            ic_type = "TEMPERATURE"
             i += 1
             if ic_type == "TEMPERATURE":
                 model.has_initial_temperature = True
@@ -970,9 +972,6 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                                 raise FCProfileError("L{0}: *INITIAL CONDITIONS invalido: {1}".format(i + 1, raw)) from exc
                             for nid in _set_targets(model, parts[0], i + 1, "INITIAL CONDITIONS"):
                                 model.initial_temperatures[nid] = tval
-                    i += 1
-            else:
-                while i < len(lines) and not _is_keyword_line(lines[i]):
                     i += 1
             continue
 
