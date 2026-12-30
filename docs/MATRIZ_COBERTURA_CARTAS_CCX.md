@@ -33,7 +33,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*HYPERELASTIC` | parcial (só NEO HOOKE) | existente; Ogden em 8 | 0003 - Beam_hyper; Ogden: 0052 - HYPERELASTIC_OGDEN_beamog |
 | `*DENSITY` | suportada (constante; D7 água se ausente; tabela T recusada) | 0 (concluída) | 0011 - DENSITY_achtelg |
 | `*EXPANSION` | implementada (F6: estática com `*TEMPERATURE`, ISO/ORTHO/ANISO) | 0 / 6 | 0033 - EXPANSION_beam8t |
-| `*PLASTIC` | recusada | 8 | 0048 - PLASTIC_anipla2 |
+| `*PLASTIC` | suportada (`HARDENING=ISOTROPIC`, pequenas deformações, encruamento linear por partes, `PEEQ`; `KINEMATIC`/`COMBINED`/temp/`NLGEOM` recusados por D1) | 8 (em validação) | 0048 - PLASTIC_anipla2 |
 | `*CYCLIC HARDENING` | recusada | 8 | 0054 - CYCLIC_HARDENING_beampik |
 | `*RATE DEPENDENT` | recusada | 8 | 0055 - RATE_DEPENDENT_beam8pjc |
 | `*HYPERFOAM` | recusada | 8 | 0051 - HYPERFOAM_beamhf |
@@ -104,9 +104,9 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
-| `*STEP` | parcial | existente | 0001 - Beam_2elem |
+| `*STEP` | suportada (`NLGEOM=YES|NO`, `INC=N`) | 8 (em validação) | 0001 - Beam_2elem |
 | `*END STEP` | suportada/parcial | existente | 0001 - Beam_2elem |
-| `*STATIC` | parcial | existente | 0001 - Beam_2elem |
+| `*STATIC` | suportada (`DIRECT`, incrementos automáticos com cutback/crescimento) | 8 (em validação) | 0001 - Beam_2elem |
 | `*FREQUENCY` | suportada (SLEPc GHEP/shift-invert, faixa Hz, STORAGE, corpo rígido, participação/massa efetiva, D7, vínculos F2; PERTURBATION/GLOBAL/CYCMPC/NLGEOM recusados) | 5 (branch fase5) | 0020 - SPRING_FREQUENCY_spring3 |
 | `*BUCKLE` | suportada (pré-carga estática linear + K_g, SLEPc GHEP, vínculos F2; NLGEOM/HYPERELASTIC recusados) | 5 (branch fase5) | 0032 - BUCKLE_beam8b |
 | `*HEAT TRANSFER` | implementada (STEADY STATE; transiente só com DIRECT) | existente; transiente em 6 | 0007 - Beam_thermal |
@@ -130,7 +130,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*CLOAD` | parcial | existente | 0001 - Beam_2elem |
 | `*DLOAD` | parcial (`P1..P6`, `GRAV`, `CENTRIF` + `AMPLITUDE` sem NLGEOM) | 1 (concluída); seguidora em 8 | 0012 - DLOAD_achtelc |
 | `*DSLOAD` | parcial (pressão `P` em superfície `ELEMENT` + `OP`/`AMPLITUDE`, sem NLGEOM) | 1 (concluída); seguidora em 8 | 0014 - DSLOAD_beamd3 |
-| `*AMPLITUDE` | suportada em estática linear (`STEP TIME`/`TOTAL TIME`, `SHIFTX`/`SHIFTY`) | 1 (concluída); NLGEOM em 8 | 0015 - AMPLITUDE_FRICTION_friction3 |
+| `*AMPLITUDE` | suportada em estática linear, `NLGEOM` e `*PLASTIC` (`STEP TIME`/`TOTAL TIME`, `SHIFTX`/`SHIFTY`) | 1 e 8 (em validação) | 0015 - AMPLITUDE_FRICTION_friction3 |
 | `*TEMPERATURE` | implementada (F6, estática) | 6 | 0033 - EXPANSION_beam8t |
 | `*INITIAL CONDITIONS` | parcial (F6: só TYPE=TEMPERATURE) | 6 | 0034 - INITIAL_CONDITIONS_INITIAL_STRAIN_INCREASE_inistrain2 |
 | `*CFLUX` | implementada (F6) | 6 | 0037 - CFLUX_oneel20cf |

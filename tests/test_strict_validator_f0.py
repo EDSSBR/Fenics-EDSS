@@ -194,10 +194,10 @@ def test_physical_constants_aceito_em_estatica_e_recusado_com_radiacao(tmp_path)
 
 @pytest.mark.parametrize("card,field", [
     ("*NODE FILE", "NT"),
-    ("*EL FILE", "PEEQ"),
+    ("*EL FILE", "CEEQ"),
     ("*EL FILE", "HFL"),
     ("*NODE PRINT, NSET=NALL", "NT"),
-    ("*EL PRINT, ELSET=EALL", "PEEQ"),
+    ("*EL PRINT, ELSET=EALL", "CEEQ"),
 ])
 def test_campo_saida_nao_implementado_recusado_antes_do_solve(tmp_path, card, field):
     inp = (
