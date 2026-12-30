@@ -11,14 +11,16 @@ Semantica de referencia: CalculiX 2.23 (manual sec. 7.64 *FREQUENCY e 7.12 *BUCK
   massa efetiva total e fracoes de massa.
 - *BUCKLE: pre-carga estatica linear K_0 u_0 = f, matriz geometrica de tensao inicial
   K_g = int(inner(dot(grad(u), sigma(u_0)), grad(v)) * dx), e problema generalizado
-  (-K_g) phi = (1/lambda) K_0 phi (GHEP com K_0 SPD, ST=SHIFT, MUMPS LU), ordenado
-  por |lambda| crescente. Normalizacao igual ao CCX: max(|phi_i|) = 1.
+  (-K_g) phi = (1/lambda) K_0 phi (GHEP com K_0 SPD, ST=SHIFT, MUMPS LU);
+  modos numerados somente com fatores positivos, em ordem crescente. Fatores
+  negativos ficam em negative_buckling_factors, com aviso no log. Normalizacao igual ao CCX: max(|phi_i|) = 1.
 - Suporte nativo aos vinculos lineares da Fase 2 (*EQUATION, *RIGID BODY, *SPRING)
   via eliminacao congruente K_red = T^T K T, M_red = T^T M T, B_red = T^T (-K_g) T.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from typing import Dict, List, Optional, Tuple
@@ -33,6 +35,14 @@ from job_io import (
     mark_solver_started,
     write_vtk_function,
 )
+
+
+class BuckleSolverError(FCProfileError):
+    # Falha do eigensolver do *BUCKLE, com dados para o manifesto de falha.
+    def __init__(self, message, solver_info, negative_buckling_factors=None):
+        super().__init__(message)
+        self.solver_info = solver_info
+        self.negative_buckling_factors = list(negative_buckling_factors or [])
 
 
 def _csr_to_petsc(mat_csr: sparse.csr_matrix, comm) -> "PETSc.Mat":
@@ -683,6 +693,26 @@ def _solve_buckle_preload(ctx, model, step, solver: str, rtol: float, debug: int
     return uh, sinfo
 
 
+def _buckle_failure(message, solver_label, used_ghiep, attempts, n_modes, n_red, preload_info,
+                    negative=None, iterations=None):
+    info = {
+        "type": "slepc-krylovschur",
+        "problem": solver_label,
+        "fallback_used": bool(used_ghiep),
+        "solver_attempts": attempts,
+        "st": "sinvert" if used_ghiep else "shift",
+        "pc": "lu-mumps",
+        "n_converged": 0,
+        "n_requested": int(n_modes),
+        "n_free_dofs": int(n_red),
+        "preload_solver": preload_info,
+        "ok": False,
+    }
+    if iterations is not None:
+        info["iterations"] = int(iterations)
+    return BuckleSolverError(message, info, negative)
+
+
 def run_buckle_step(model, step, output_base: str, ctx, solver: str = "lu",
                     rtol: float = 1e-10, debug: int = 0):
     """Executa um passo *BUCKLE (flambagem linear) compativel com CCX 2.23."""
@@ -808,9 +838,10 @@ def run_buckle_step(model, step, output_base: str, ctx, solver: str = "lu",
             pass
         detail = "; ".join("{0}: {1}".format(a_["solver"], a_.get("error", "convergiu {0}, razao {1}".format(
             a_["n_converged"], a_.get("reason")))) for a_ in attempts)
-        raise FCProfileError(
+        raise _buckle_failure(
             "Passo *BUCKLE: nenhum fator de flambagem convergiu em {0} tentativa(s) do eigensolver [{1}]. "
-            "Resultado recusado (D1); nenhum fator seria gravado.".format(len(attempts), detail))
+            "Resultado recusado (D1); nenhum fator seria gravado.".format(len(attempts), detail),
+            solver_label, used_ghiep, attempts, n_modes, n_red, preload_info)
     nconv = eps.getConverged()
     its = eps.getIterationNumber()
     log_fc_stage("buckle_solve", t0, stages)
@@ -830,9 +861,42 @@ def run_buckle_step(model, step, output_base: str, ctx, solver: str = "lu",
         raw_pairs.append((lam, vec))
     vr.destroy(); vi.destroy(); eps.destroy()
 
-    # Ordena por |lambda| crescente (criterio do CCX 2.23)
-    raw_pairs.sort(key=lambda p: abs(p[0]))
-    raw_pairs = raw_pairs[:n_modes]
+    # Somente fatores positivos (carga no sentido aplicado) sao modos numerados.
+    # Fatores negativos correspondem a carga invertida e ficam em campo separado.
+    positive = sorted((p for p in raw_pairs if p[0] > 0.0 and math.isfinite(p[0])),
+                      key=lambda p: p[0])[:n_modes]
+    negative_all = sorted((float(p[0]) for p in raw_pairs if p[0] < 0.0 and math.isfinite(p[0])),
+                          reverse=True)
+    # O SLEPc pode convergir pares extras. Registra os negativos relevantes:
+    # aqueles ate o maior fator positivo selecionado (em modulo), ou todos se
+    # nao houver fatores positivos suficientes.
+    if len(positive) == n_modes:
+        negative_factors = [lam for lam in negative_all if -lam <= positive[-1][0]]
+    else:
+        negative_factors = negative_all
+    buckle_warnings = []
+    if negative_factors:
+        warning = (
+            "AVISO [F5 *BUCKLE]: fatores de flambagem negativos {0} (carga invertida) "
+            "gravados em negative_buckling_factors; somente os fatores positivos sao numerados como modos."
+            .format(json.dumps(negative_factors))
+        )
+        print(warning)
+        buckle_warnings.append(warning)
+    if not positive:
+        raise _buckle_failure(
+            "Passo *BUCKLE: nenhum fator de flambagem positivo convergiu. "
+            "Fatores negativos encontrados: {0}. Resultado recusado (D1).".format(json.dumps(negative_factors)),
+            solver_label, used_ghiep, attempts, n_modes, n_red, preload_info,
+            negative=negative_factors, iterations=its)
+    if len(positive) < min(n_modes, n_red) and negative_factors:
+        warning = (
+            "AVISO [F5 *BUCKLE]: somente {0} fator(es) positivo(s) convergido(s) de {1} modo(s) pedido(s)."
+            .format(len(positive), n_modes)
+        )
+        print(warning)
+        buckle_warnings.append(warning)
+    raw_pairs = positive
 
     modes_solid: List[np.ndarray] = []
     modes_info: List[Dict] = []
@@ -890,6 +954,8 @@ def run_buckle_step(model, step, output_base: str, ctx, solver: str = "lu",
         "solver_info": solver_info,
         "modes": modes_info,
         "buckling_factors": factors,
+        "negative_buckling_factors": negative_factors,
+        "buckle_warnings": buckle_warnings,
         "preload_u_max": preload_u_max,
         "u_max": modes_info[0]["u_max"] if modes_info else 0.0,
         "constraints_summary": sys_info["constraints_summary"],

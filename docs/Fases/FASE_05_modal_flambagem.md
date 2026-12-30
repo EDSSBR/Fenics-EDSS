@@ -2,7 +2,7 @@
 
 **Data:** 30/12/2026 (America/Sao_Paulo, UTC-3)  
 **Branch:** `fase5`, worktree `/home/valdir/mike-tmp/fenics-f5`, criada a partir de `0be51ed` (Fases 0–3 + exemplos 0009/0010).  
-**Estado:** implementada e validada contra o CalculiX 2.23 (aguardando validação do Luiz; sem merge/push em `dev`).  
+**Estado:** concluída e aprovada pelo Luiz em 30/12/2026, após os ajustes finais da seção 7; integrada em `dev`.  
 **Plano de referência:** `docs/PLANO_AGILE_CARTAS_CCX.md` v1.0, Fase 5: "Modal e flambagem: `*FREQUENCY`, `*BUCKLE`, `*MASS`".
 
 ---
@@ -157,3 +157,53 @@ Tentativas extras (cópias temporárias, não incorporadas; limite de 4 tentativ
 - Rodas (--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10): ALWHEEL u_max = 1.5246356158785555; RODAGEN u_max = 0.35310747627628364; idênticas.
 - C3D20R 1×1: exit 2 com a mensagem de recusa; viga C3D8: participação rotacional igual à da seção 6.1.
 - Sem merge e sem push; aguarda reconferência do Luiz (pontos 1 e 2).
+
+## 7. Reconferência do Luiz sobre b894a1a e ajustes finais (30/12/2026)
+
+As correções anteriores (ressalvas 1 e 2) foram aceitas pelo Luiz. Aceite do merge condicionado aos ajustes abaixo.
+
+### 7.1 Fatores negativos no *BUCKLE
+
+Antes, os fatores eram ordenados por |λ|, e um fator negativo (por exemplo −42,95) podia aparecer numerado como modo. Agora somente os fatores positivos são numerados como modos (1, 2, 3, ...), em ordem crescente, tanto em `buckling_factors` quanto nos modos e nos arquivos VTU/PVD.
+
+Os fatores negativos (flambagem com a carga invertida) ficam em `steps[].negative_buckling_factors`, do menor para o maior módulo, e geram aviso no log e em `warnings` do manifesto. São registrados os fatores negativos convergidos cujo módulo não excede o maior fator positivo selecionado; se não houver fatores positivos em quantidade suficiente, são registrados todos os negativos convergidos. Sem fatores negativos, o campo é uma lista vazia.
+
+Se nenhum fator positivo convergir (por exemplo, coluna sob tração pura), o job sai com exit 2 e grava o manifesto de falha com os fatores negativos encontrados.
+
+### 7.2 Manifesto quando o *BUCKLE falha
+
+Quando o eigensolver do *BUCKLE falha, o `run_manifest.json` é gravado com `status: failed`, a mensagem de erro, `fallback_used` e `solver_attempts` (no nível principal, em `solver` e no passo). Esse manifesto substitui um eventual manifesto antigo no mesmo diretório. O processo continua saindo com exit 2 e o `run_status.json` fica `failed`.
+
+### 7.3 Divergência conhecida: colunas esbeltas C3D20/C3D20R
+
+Em colunas esbeltas **C3D20/C3D20R**, quando o menor fator de flambagem fica abaixo de ~0,5 com a carga aplicada, o **CCX 2.23 perde o modo físico mais baixo** por causa do shift **σ = 1** do `arpackbu.c`. A matriz geométrica **K_g usa os mesmos 8 pontos de integração nos dois** solvers; a diferença vem do solver de autovalores. O Fenics-EDSS encontra o modo físico mais baixo.
+
+Coluna engastada-livre 200 × 10 × 3 mm (h = 3), C3D20R 8 × 2 × 2 (`coluna_fina_C3D20R_h3`):
+
+| Carga | Fenics-EDSS (modo 1) | Euler | CCX 2.23 (modo 1) |
+|---|---:|---:|---:|
+| P = 1000 N | 0,293637 | 0,291 | 2,641164 (na realidade, o segundo modo) |
+| P = 100 N | 2,936374 | 2,9146 | 2,936374 |
+
+**Decisão do Luiz:** onde o CCX tem limitação do solver de autovalores, vale o resultado físico correto, documentado. Não imitamos o erro.
+
+### 7.4 C3D20R 1×1: hourglass espúrio
+
+O caso **C3D20R 1×1** (um único elemento na seção) apresenta **hourglass espúrio**: o CCX muda os fatores de flambagem conforme o número de modos pedido. Por isso, **esse caso não serve de referência**. O Fenics-EDSS mantém a recusa explícita (exit 2). Isso encerra a pendência registrada nas seções anteriores.
+
+### 7.5 Teste de regressão
+
+`tests/test_phase5_buckle_final.py`, com cópias dos decks do Luiz e das saídas do CCX em `tests/fixtures/f5/`:
+
+- `test_coluna_fina_C3D20R_h3_euler_e_ccx_p100`: compara o primeiro fator com Euler, P_cr = pi² EI/(4 L²), e os quatro fatores com o CCX em P = 100 N. Também verifica que, em P = 1000 N, os modos 2 a 4 correspondem aos modos que o CCX lista a partir do primeiro.
+  - Euler: erro medido de **0,746%** (0,293637 contra 0,291462). Tolerância **1%**, acima do erro de discretização medido (8 elementos no comprimento) e dentro dos 5% de D9 para soluções analíticas.
+  - CCX: maior erro medido entre os fatores comparáveis **1,43e-7**, compatível com o arredondamento dos 7 algarismos impressos pelo CCX (até 5e-7 relativo). Tolerância **1e-6** (0,0001%), bem abaixo dos 1–2% de D9.
+- `test_fatores_negativos_separados_dos_modos_positivos`: carga transversal, separação e aviso dos fatores negativos.
+- `test_somente_fatores_negativos_falha_com_manifesto`: tração pura.
+- `test_falha_do_eigensolver_grava_manifesto_exit_2`: C3D20R 1×1, exit 2, manifesto e status de falha.
+
+### 7.6 Verificação final
+
+- Suíte completa no Docker (`edss/fenicsx:dev`): **299 passed**, 0 failed.
+- Regressão 0001–0008: 8/8 exit 0, idênticos à linha de base (steps_exact=True, different_files=[]).
+- Rodas (--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10): ALWHEEL u_max = 1.5246356158785555; RODAGEN u_max = 0.35310747627628364; idênticas.

@@ -543,10 +543,52 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
         elif step.analysis_type == "buckle":
             if ctx is None:
                 ctx = StaticContext(model, debug=debug, stages=[] if mem_profile_enabled() else None)
-            from fc_eigen import run_buckle_step
-            result, extra = run_buckle_step(
-                model, step, output_base, ctx, solver=solver, rtol=rtol, debug=debug
-            )
+            from fc_eigen import run_buckle_step, BuckleSolverError
+            try:
+                result, extra = run_buckle_step(
+                    model, step, output_base, ctx, solver=solver, rtol=rtol, debug=debug
+                )
+            except BuckleSolverError as exc:
+                failed_solver = exc.solver_info
+                failed_steps = []
+                for _prev_res, prev in results:
+                    failed_steps.append({
+                        "step": prev.get("step"),
+                        "analysis": prev.get("analysis"),
+                        "output_base": prev.get("output_base"),
+                        "status": "completed_before_failure",
+                    })
+                failed_steps.append({
+                    "step": step_num,
+                    "analysis": "buckle",
+                    "status": "failed",
+                    "output_base": os.path.basename(output_base),
+                    "error": str(exc),
+                    "solver": failed_solver,
+                    "fallback_used": failed_solver["fallback_used"],
+                    "solver_attempts": failed_solver["solver_attempts"],
+                    "buckling_factors": [],
+                    "negative_buckling_factors": exc.negative_buckling_factors,
+                })
+                exc.manifest_path = write_run_manifest(output_dir, {
+                    "status": "failed",
+                    "run_id": run_id,
+                    "solver_run": solver_was_started(),
+                    "profile": profile or "generico",
+                    "restrictions": restrictions or {},
+                    "units": units_norm if units_norm else "nao declaradas (--units ausente); valores nas unidades do deck",
+                    "inp": os.path.abspath(inp_path),
+                    "n_steps": len(model.steps),
+                    "failed_step": step_num,
+                    "error": str(exc),
+                    "error_class": "FCProfileError",
+                    "steps": failed_steps,
+                    "solver": failed_solver,
+                    "fallback_used": failed_solver["fallback_used"],
+                    "solver_attempts": failed_solver["solver_attempts"],
+                    "artifacts": [],
+                })
+                raise
         else:
             if ctx is None:
                 ctx = StaticContext(model, debug=debug, stages=[] if mem_profile_enabled() else None)
@@ -927,7 +969,7 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
             "constraints": extra.get("constraints_summary"),
         }
         for k_opt in (
-            "modes", "frequencies_hz", "buckling_factors", "preload_u_max",
+            "modes", "frequencies_hz", "buckling_factors", "negative_buckling_factors", "preload_u_max",
             "total_mass", "center_of_mass", "participation_factors",
             "effective_modal_mass", "effective_modal_mass_totals",
             "total_effective_mass", "mass_fraction",
@@ -972,7 +1014,8 @@ def _finalize_fc_run(model, output_dir, inp_path, units_norm, results, debug, ru
         "units_system": getattr(model, "units_info", None),
         "warnings": ([model.units_info["warning"]] if getattr(model, "units_info", None)
                      and model.units_info.get("warning") else [])
-                    + list((getattr(model, "density_resolution", None) or {}).get("warnings", [])),
+                    + list((getattr(model, "density_resolution", None) or {}).get("warnings", []))
+                    + [w for _res, ex in results for w in (ex.get("buckle_warnings") or [])],
         "density": {
             "unit": "t/mm^3",
             "default_water": (getattr(model, "density_resolution", None) or {}).get("default_density"),
@@ -1064,14 +1107,19 @@ if __name__ == "__main__":
         print("ERRO INP: {0}".format(exc))
         if True:
             try:
-                write_run_status(prepare_output_dir(output_dir), {
+                failed_profile = {
                     "status": "failed",
                     "run_id": run_id,
                     "solver_run": solver_was_started(),
                     "error": str(exc),
                     "error_class": "FCProfileError",
                     "note": "falha: manifesto de sucesso anterior neste diretorio nao vale para esta run",
-                })
+                }
+                if getattr(exc, "manifest_path", None):
+                    failed_profile["manifest"] = exc.manifest_path
+                    failed_profile["solver"] = exc.solver_info
+                    failed_profile["note"] = "falha: manifesto desta run registra o erro; nao ha resultado valido"
+                write_run_status(prepare_output_dir(output_dir), failed_profile)
             except Exception:
                 pass
         sys.exit(2)
