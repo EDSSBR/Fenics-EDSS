@@ -622,6 +622,29 @@ def validate_capabilities(model) -> None:
                 errors.append("Material {0} sem *DENSITY; exigido em *HEAT TRANSFER transiente (sem densidade padrao).".format(
                     mat.name))
 
+    # Integracao F8 com F5/F6/F7: recusar combinacoes que ignorariam efeitos silenciosamente.
+    thermal_effect = any(
+        getattr(m, "has_expansion", False)
+        or (getattr(m, "elastic_temp_dependent", False) and len(getattr(m, "elastic_table", []) or []) > 1)
+        for m in model.materials.values()
+    )
+    has_temperature_before = False
+    for n, (step, is_nl) in enumerate(zip(model.steps, nl), start=1):
+        if getattr(step, "temperature_op_new", False):
+            has_temperature_before = False
+        if getattr(step, "temperatures", None):
+            has_temperature_before = True
+        if step.analysis_type == "static" and (is_nl or has_plastic) and thermal_effect and has_temperature_before:
+            errors.append(
+                "L{0}: passo {1}: *TEMPERATURE com carga termica ou *ELASTIC dependente de temperatura "
+                "nao implementado com NLGEOM ou *PLASTIC (use estatica linear).".format(step.line, n)
+            )
+        if has_plastic and step.analysis_type in ("dynamic", "modal dynamic", "steady state dynamics", "frequency", "buckle"):
+            errors.append(
+                "L{0}: passo {1}: *PLASTIC em analise {2} nao implementado "
+                "(plasticidade J2 implementada apenas para *STATIC).".format(step.line, n, step.analysis_type)
+            )
+
     # Validacao dos campos de saida ANTES do solve (D1).
     if kinds and not ("heat" in kinds and (kinds - {"heat"})):
         akind = "heat" if kinds == {"heat"} else "static"

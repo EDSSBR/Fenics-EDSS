@@ -1,9 +1,9 @@
 # Fase 8 — Não Linear (NLGEOM Estático e `*PLASTIC` Isotrópico J2)
 
-**Branch:** `fase8` (base `9aa0a1f`, F4.1)  
+**Branch:** `fase8` (base original `9aa0a1f`, F4.1; rebase sobre `dev` `6fc71e3`, com F0–F7 e F4.1)  
 **Data:** 30/12/2026  
 **Referência numérica:** CalculiX 2.23 (`ubuntu-calculix:condaforge-2.23`)  
-**Status:** Concluída para validação do Luiz (Partes 1 e 2 implementadas e validadas; itens avançados de backlog listados na seção de pendências).
+**Status:** Concluída e aprovada pelo Luiz em 30/12/2026.
 
 ---
 
@@ -41,6 +41,8 @@ Todas citam linha, carta e parâmetro:
 - Cargas seguidoras (`*DLOAD` pressão/corpo e `*DSLOAD`) combinadas com `NLGEOM=YES`.
 - `*BOUNDARY` parcial em nó com `*TRANSFORM` sob `NLGEOM=YES`.
 - Perfil `--profile fc`: continua bloqueando `*PLASTIC` e `NLGEOM`.
+- Carga térmica com NLGEOM ou *PLASTIC não implementada (*TEMPERATURE com *EXPANSION, ou *ELASTIC dependente de temperatura); usar estática linear.
+- *PLASTIC em passos *FREQUENCY, *BUCKLE, *DYNAMIC, *MODAL DYNAMIC e *STEADY STATE DYNAMICS.
 
 ---
 
@@ -68,10 +70,28 @@ Comparação incremento a incremento em `*STATIC, DIRECT` (tração + descarga: 
 
 Todos os 6 casos bateram com o CCX 2.23 na precisão de impressão do `.dat` (ordem `10^-8` a `10^-6`), com convergência de Newton em 0 a 3 iterações por incremento.
 
+### Validação independente do Luiz (30/12/2026)
+Fase 8 aprovada pelo Luiz no commit original `c0666c7`, sem itens bloqueantes. Comparação com o CCX 2.23:
+- **NLGEOM:** rotação de 46° em `C3D8` e de 71° em `C3D20R`; erro de `uz` final de 2,8e-6 e 7,3e-6, respectivamente. A diferença vem da tolerância padrão do CCX; com `*CONTROLS` apertado, cai para 1e-7.
+- **Cauchy local com `*ORIENTATION`:** erro de 2,9e-6.
+- **Plasticidade em 4 passos** (C3D8 e C3D10; tração, descarga, compressão e recarga até o platô): erro de `PEEQ` ≤ 5,7e-8.
+- **Flexão plástica multiaxial:** `PEEQ` máximo de 0,011532 nos dois solvers.
+- Material Saint Venant–Kirchhoff confirmado; recusas e regressão 0001–0008 OK.
+
+### Integração após o rebase
+- Preservados o roteamento de `*STATIC` linear, `NLGEOM` e `*PLASTIC`, os passos `*FREQUENCY`, `*BUCKLE`, dinâmicos e térmicos, `*AMPLITUDE`, `*INITIAL CONDITIONS` de temperatura, deslocamento e velocidade, e a sanitização dos nomes de saída.
+- O teste de `tests/fixtures/t2_patch_tracao.inp` passou a comparar as forças de `*CLOAD` pela precisão de impressão do gerador (`.15e`, 16 algarismos significativos), aceitando até 2 unidades na última casa decimal. A geração é idêntica ao arquivo na Nitro, mas diferia em 1 a 2 unidades no box do Luiz. Todo o restante do deck continua exigindo igualdade exata.
+
+- Verificação após o rebase no Docker edss/fenicsx:dev: suíte completa com **348 testes aprovados**.
+- Regressão 0001–0008 e rodas comparadas às saídas do dev 6fc71e3: todos os arquivos VTK e de reações idênticos byte a byte. No manifesto do 0003, a única diferença é a inclusão dos novos campos informativos dos incrementos NLGEOM; os campos anteriores são iguais.
+- Rodas (--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10): ALWHEEL 1.5246356158785555 e RODAGEN 0.35310747627628364, iguais às referências.
+
 ---
 
 ## 4. Pendências e backlog (fora do escopo desta entrega)
-- Rebase da branch `fase8` sobre o `dev` após os merges das Fases 5, 6 e 7 (e validação do Luiz antes de merge/push).
+- PE e PEEQ por ponto de integração, como o *EL PRINT do CCX (hoje sai só a média em célula DG0).
+- Saída VTK com os incrementos internos.
+- Aceitar *CONTROLS em vez de recusar.
 - Encruamento cinemático e combinado (`HARDENING=KINEMATIC|COMBINED`), `*CYCLIC HARDENING`.
 - `*PLASTIC` com `NLGEOM=YES` (plasticidade em grandes deformações, `F = F_e F_p`).
 - `*PLASTIC` dependente de temperatura e `*ELASTIC` anisotrópico com plasticidade.
