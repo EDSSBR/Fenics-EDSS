@@ -32,3 +32,6 @@ input/*.inp
 
 # Por máquina (Nitro/Avell); use docker-compose-general.yaml no git
 docker-compose.yaml
+
+# LibreOffice lock files
+.~lock.*
