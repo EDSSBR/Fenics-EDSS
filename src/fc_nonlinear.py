@@ -1,18 +1,23 @@
-"""Estatica com NLGEOM (passo 7, 21/11/2026), seguindo o CalculiX 2.23.
+"""Estatica com NLGEOM (Fases 0-4 + Fase 8), seguindo o CalculiX 2.23.
 
-Formulacao Lagrangiana total, Newton-Raphson com incrementos de carga do *STATIC.
+Formulacao Lagrangiana total, Newton-Raphson com incrementos de carga do *STATIC
+(fixos com DIRECT ou automaticos com cutback/crescimento) e suporte a *AMPLITUDE
+(TIME=STEP TIME e TIME=TOTAL TIME), *TRANSFORM, *ORIENTATION e todos os 6 solidos
+3D (C3D4, C3D6, C3D8, C3D10, C3D20, C3D20R).
 
 Materiais por celula (via *SOLID SECTION):
 * *HYPERELASTIC, NEO HOOKE (C10, D1), forma do CalculiX:
       W = C10 (I1_bar - 3) + (1/D1) (J - 1)^2,   I1_bar = J^(-2/3) tr(C)
-* *ELASTIC com NLGEOM: St. Venant-Kirchhoff (S = lambda tr(E) I + 2 mu E, E de
+* *ELASTIC (isotropico, ortotropico, engineering constants ou anisotropico, com
+  ou sem *ORIENTATION) com NLGEOM: St. Venant-Kirchhoff (S = C : E_GL, E_GL de
   Green-Lagrange), como o CalculiX faz para *ELASTIC com NLGEOM.
 
 Cargas *CLOAD sao forcas nodais de direcao fixa (nao seguidoras), como no CalculiX.
-Cargas e deslocamentos prescritos variam linearmente no passo (rampa do valor do
-passo anterior ao do passo atual). O estado final do passo e o equilibrio em t =
-periodo; o controle de incremento so precisa chegar la. Tensao de saida: Cauchy
-(sigma = P F^T / J), media simples nos pontos de integracao do CalculiX.
+Sem *AMPLITUDE, cargas e deslocamentos prescritos variam linearmente no passo (rampa
+do valor do passo anterior ao do passo atual). Com *AMPLITUDE, variam conforme a
+tabela da *AMPLITUDE no tempo de passo ou tempo total.
+Tensao de saida: Cauchy (sigma = P F^T / J), media nos pontos de integracao do CCX.
+Com *ORIENTATION, tambem grava tensao e deformacao no sistema local (F4.1).
 RF: forca interna nos DOFs prescritos (definicao do CalculiX); equilibrio de
 momento na configuracao deformada.
 """
@@ -20,7 +25,7 @@ momento na configuracao deformada.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import ufl
@@ -32,26 +37,44 @@ from fc_assembly import (
     apply_cloads,
     collect_constrained_dofs,
     component_dof_locator,
+    global_cloads,
     require_serial_fc,
     residual_on_constrained,
     vec_as_array,
 )
 from fc_solver import solve_linear
-from inp_parser import materials_by_element_strict
+from inp_parser import (
+    ConcentratedLoad,
+    Step,
+    eval_amplitude,
+    materials_by_element_strict,
+)
 from job_io import normalize_rtol, normalize_solver, write_vtk_function
 
-# Regra de integracao do CalculiX: C3D4 1 ponto, C3D8 2x2x2, C3D10 4 pontos.
-NL_QUADRATURE_DEGREE = {"C3D4": 1, "C3D8": 2, "C3D10": 2}
 # Tolerancias numericas do Newton (consistencia do proprio solver, nao criterio de aceite).
 NEWTON_RTOL = 1e-10
 NEWTON_MAX_IT = 20
 CUTBACK = 0.25
 GROWTH = 1.5
 
+_VOIGT_IDX = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))
+
 
 def nl_dx(ctx):
-    deg = NL_QUADRATURE_DEGREE[ctx.etype]
-    return ufl.dx(domain=ctx.domain, metadata={"quadrature_degree": deg})
+    from run_from_inp import element_dx
+    return element_dx(ctx.domain, ctx.etype)
+
+
+def _voigt_tensor_ufl(E):
+    return ufl.as_vector([E[0, 0], E[1, 1], E[2, 2], 2.0 * E[0, 1], 2.0 * E[0, 2], 2.0 * E[1, 2]])
+
+
+def _C4_to_voigt6(C4: np.ndarray) -> np.ndarray:
+    M = np.zeros((6, 6), dtype=np.float64)
+    for a, (i, j) in enumerate(_VOIGT_IDX):
+        for b, (k, l) in enumerate(_VOIGT_IDX):
+            M[a, b] = C4[i, j, k, l]
+    return M
 
 
 class NonlinearForms:
@@ -65,19 +88,60 @@ class NonlinearForms:
         lam, mu, c10, k1 = (fem.Function(Q) for _ in range(4))
         n = lam.x.array.size
         kinds = {}
-        for eid, mat in mats.items():
-            c = ctx.eid_to_cell[eid]
-            if c >= n:
-                raise RuntimeError("Indice de celula fora do espaco DG0 (serial esperado).")
-            if mat.hyperelastic:
-                c10.x.array[c] = mat.hyper_c10
-                k1.x.array[c] = 1.0 / mat.hyper_d1
-                kinds[mat.name] = {"law": "Neo-Hooke (CalculiX)", "C10": mat.hyper_c10, "D1": mat.hyper_d1}
-            else:
-                E, nu = mat.E, mat.nu
-                lam.x.array[c] = E * nu / ((1.0 + nu) * (1.0 - 2.0 * nu))
-                mu.x.array[c] = E / (2.0 * (1.0 + nu))
-                kinds[mat.name] = {"law": "St. Venant-Kirchhoff (*ELASTIC com NLGEOM)", "E": E, "nu": nu}
+
+        has_aniso = any(
+            (not mat.hyperelastic) and getattr(mat, "elastic_type", "ISO") not in ("ISO", "ISOTROPIC")
+            for mat in mats.values()
+        )
+        C6_func = None
+        if has_aniso:
+            from fc_materials import material_tensor_local, rotate_tensor, rect_axes, cyl_axes
+            from fc_local_output import orientation_by_cell
+            orient = orientation_by_cell(ctx, model)
+            W6 = fem.functionspace(domain, ("DG", 0, (6, 6)))
+            C6_func = fem.Function(W6)
+            geom_x = domain.geometry.x
+            dofmap_g = domain.geometry.dofmap
+            for eid, mat in mats.items():
+                c = ctx.eid_to_cell[eid]
+                if mat.hyperelastic:
+                    c10.x.array[c] = mat.hyper_c10
+                    k1.x.array[c] = 1.0 / mat.hyper_d1
+                    kinds[mat.name] = {"law": "Neo-Hooke (CalculiX)", "C10": mat.hyper_c10, "D1": mat.hyper_d1}
+                else:
+                    C_loc = material_tensor_local(mat)
+                    if c in orient:
+                        _oname, ori = orient[c]
+                        if ori["system"] == "CYLINDRICAL":
+                            c_pts = geom_x[dofmap_g[c]]
+                            R = cyl_axes(ori["ab"], c_pts.mean(axis=0))
+                        else:
+                            R = rect_axes(ori["ab"])
+                        C_glob = rotate_tensor(C_loc, R)
+                    else:
+                        C_glob = C_loc
+                    C6_func.x.array[36 * c:36 * c + 36] = _C4_to_voigt6(C_glob).reshape(36)
+                    kinds[mat.name] = {
+                        "law": "St. Venant-Kirchhoff (*ELASTIC {0} com NLGEOM)".format(
+                            getattr(mat, "elastic_type", "ISO")
+                        )
+                    }
+            C6_func.x.scatter_forward()
+        else:
+            for eid, mat in mats.items():
+                c = ctx.eid_to_cell[eid]
+                if c >= n:
+                    raise RuntimeError("Indice de celula fora do espaco DG0 (serial esperado).")
+                if mat.hyperelastic:
+                    c10.x.array[c] = mat.hyper_c10
+                    k1.x.array[c] = 1.0 / mat.hyper_d1
+                    kinds[mat.name] = {"law": "Neo-Hooke (CalculiX)", "C10": mat.hyper_c10, "D1": mat.hyper_d1}
+                else:
+                    E, nu = mat.E, mat.nu
+                    lam.x.array[c] = E * nu / ((1.0 + nu) * (1.0 - 2.0 * nu))
+                    mu.x.array[c] = E / (2.0 * (1.0 + nu))
+                    kinds[mat.name] = {"law": "St. Venant-Kirchhoff (*ELASTIC com NLGEOM)", "E": E, "nu": nu}
+
         self.materials = kinds
         self.u = fem.Function(V)
         self.u.name = "displacement"
@@ -88,8 +152,12 @@ class NonlinearForms:
         C = F.T * F
         J = ufl.det(F)
         Egl = 0.5 * (C - I)
-        psi = (0.5 * lam * ufl.tr(Egl) ** 2 + mu * ufl.inner(Egl, Egl)
-               + c10 * (J ** (-2.0 / 3.0) * ufl.tr(C) - 3.0) + k1 * (J - 1.0) ** 2)
+        if C6_func is not None:
+            ev = _voigt_tensor_ufl(Egl)
+            psi_el = 0.5 * ufl.dot(ev, C6_func * ev)
+        else:
+            psi_el = 0.5 * lam * ufl.tr(Egl) ** 2 + mu * ufl.inner(Egl, Egl)
+        psi = psi_el + c10 * (J ** (-2.0 / 3.0) * ufl.tr(C) - 3.0) + k1 * (J - 1.0) ** 2
         P = ufl.diff(psi, F)
         dx = nl_dx(ctx)
         res = ufl.inner(P, ufl.grad(v)) * dx
@@ -98,6 +166,68 @@ class NonlinearForms:
         self.cauchy = (P * F.T) / J
         self.green = Egl
         self.ctx = ctx
+
+
+def _eval_spec_value(base_or_target: float, amp_name: Optional[str], prev_val: float,
+                     t_step: float, period: float, t_total_start: float, amps_up: Dict[str, Any]) -> float:
+    if amp_name:
+        amp = amps_up[amp_name.upper()]
+        reftime = (t_total_start + t_step) if amp.time_mode == "TOTAL TIME" else t_step
+        return base_or_target * eval_amplitude(amp, reftime)
+    tau = t_step / period if period > 0.0 else 1.0
+    return prev_val + tau * (base_or_target - prev_val)
+
+
+def _load_vector_at_time(ctx, model, step, t_step: float, period: float,
+                         amps_up: Dict[str, Any], f0: Optional[np.ndarray], f1: Optional[np.ndarray]):
+    spec = getattr(step, "step_loads_spec", None)
+    if spec is None:
+        tau = t_step / period if period > 0.0 else 1.0
+        return f0 + tau * (f1 - f0)
+    t_total_start = float(getattr(step, "total_time_start", 0.0))
+    cloads = []
+    for nid, dof, val, amp_n, prev_v in spec:
+        v = _eval_spec_value(val, amp_n, prev_v, t_step, period, t_total_start, amps_up)
+        if v != 0.0:
+            cloads.append(ConcentratedLoad(nid, dof, v))
+    tmp_step = Step(loads=cloads)
+    b = assemble_vector(ctx.L_compiled)
+    apply_cloads(ctx.V, b, model, tmp_step, True)
+    arr = vec_as_array(b)
+    b.destroy()
+    return arr
+
+
+def _bc_values_at_time(model, step, bc_dofs: np.ndarray, bc_dof_to_node_comp: Dict[int, Tuple[int, int]],
+                       t_step: float, period: float, amps_up: Dict[str, Any],
+                       g0: np.ndarray, g1: np.ndarray, tnodes: Dict[int, Dict]) -> np.ndarray:
+    spec = getattr(step, "step_bcs_spec", None)
+    if spec is None:
+        tau = t_step / period if period > 0.0 else 1.0
+        return g0 + tau * (g1 - g0)
+    t_total_start = float(getattr(step, "total_time_start", 0.0))
+    vals_by_nd: Dict[Tuple[int, int], float] = {}
+    for nid, dof, val, amp_n, prev_v in spec:
+        vals_by_nd[(int(nid), int(dof))] = _eval_spec_value(
+            val, amp_n, prev_v, t_step, period, t_total_start, amps_up
+        )
+    if tnodes:
+        from fc_constraints import transform_axes
+        transformed_nodes = {nid for (nid, _d) in vals_by_nd if nid in tnodes}
+        for nid in transformed_nodes:
+            nd = model.nodes[nid]
+            R = transform_axes(tnodes[nid], (nd.x, nd.y, nd.z))
+            gloc = np.array([vals_by_nd.get((nid, 1), 0.0),
+                             vals_by_nd.get((nid, 2), 0.0),
+                             vals_by_nd.get((nid, 3), 0.0)], dtype=np.float64)
+            gglob = R @ gloc
+            for k in range(3):
+                vals_by_nd[(nid, k + 1)] = float(gglob[k])
+    out = np.empty_like(g1)
+    for idx, d in enumerate(bc_dofs):
+        nid, comp = bc_dof_to_node_comp[int(d)]
+        out[idx] = vals_by_nd.get((nid, comp + 1), float(g1[idx]))
+    return out
 
 
 def _load_vector(ctx, model, step):
@@ -119,7 +249,7 @@ def _increments(step):
 
 def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-10,
                     auto_lu_max_dofs=None, debug=0):
-    """Um passo com NLGEOM. ``state`` guarda u e as cargas do passo anterior entre passos."""
+    """Um passo com NLGEOM. state guarda u e as cargas do passo anterior entre passos."""
     from run_from_inp import _cell_average_tensor, _check_fc_force_balance, resolve_solver_choice
 
     require_serial_fc(MPI.COMM_WORLD, True)
@@ -134,11 +264,18 @@ def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-1
     u.x.scatter_forward()
     solver_used, auto_info = resolve_solver_choice(solver, ctx.ndofs, auto_lu_max_dofs)
 
+    amps_up = {name.upper(): amp for name, amp in getattr(model, "amplitudes", {}).items()}
+    tnodes = {}
+    if getattr(model, "transforms", None):
+        from fc_constraints import transform_node_map
+        tnodes = transform_node_map(model)
+
     boundary = step.boundary if step.boundary is not None else model.boundary
     bcs, rows = collect_constrained_dofs(V, model, True, boundary=boundary)
     if not rows:
         raise RuntimeError("Recusado: sistema sem DOFs prescritos (*BOUNDARY).")
-    bc_dofs = np.array(sorted({d for _n, _c, d in rows}), dtype=np.int64)
+    bc_dof_to_node_comp = {int(d): (int(n), int(c)) for n, c, d in rows}
+    bc_dofs = np.array(sorted(bc_dof_to_node_comp.keys()), dtype=np.int64)
     z = assemble_vector(ctx.L_compiled)
     z.set(0.0)
     set_bc(z, bcs)
@@ -151,25 +288,30 @@ def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-1
 
     dt, period, dtmin, dtmax = _increments(step)
     direct = bool(getattr(step, "static_direct", False))
+    max_inc = int(getattr(step, "max_inc", 100) or 100)
+    t_total_start = float(getattr(step, "total_time_start", 0.0))
     t = 0.0
+    n_conv = 0
     u_conv = u.x.array.copy()
     history: List[Dict[str, Any]] = []
     easy = 0
     last_info = None
     du = fem.Function(V)
 
-    def newton(tau):
+    def newton(t_target: float):
         nonlocal last_info
-        u.x.array[bc_dofs] = g0 + tau * (g1 - g0)
+        g_t = _bc_values_at_time(model, step, bc_dofs, bc_dof_to_node_comp,
+                                 t_target, period, amps_up, g0, g1, tnodes)
+        u.x.array[bc_dofs] = g_t
         u.x.scatter_forward()
-        f = f0 + tau * (f1 - f0)
+        f = _load_vector_at_time(ctx, model, step, t_target, period, amps_up, f0, f1)
         fnorm = float(np.max(np.abs(f))) if f.size else 0.0
         for it in range(NEWTON_MAX_IT + 1):
             rv = assemble_vector(nf.res_form)
             rint = vec_as_array(rv)
             rv.destroy()
             if not np.all(np.isfinite(rint)):
-                return False, it, "residuo nao finito (J <= 0?)"
+                return False, it, "residuo nao finito (J <= 0?)", None
             r = rint - f
             r[bc_dofs] = 0.0
             scale = max(fnorm, float(np.max(np.abs(rint))), 1e-300)
@@ -177,9 +319,9 @@ def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-1
             if debug:
                 print("  Newton it={0} |R|max={1:.3e} escala={2:.3e}".format(it, rmax, scale), flush=True)
             if rmax <= NEWTON_RTOL * scale:
-                return True, it, None
+                return True, it, None, rint
             if it == NEWTON_MAX_IT:
-                return False, it, "Newton nao convergiu em {0} iteracoes (|R|max={1:.3e})".format(it, rmax)
+                return False, it, "Newton nao convergiu em {0} iteracoes (|R|max={1:.3e})".format(it, rmax), None
             A = assemble_matrix(nf.jac_form, bcs=bcs)
             A.assemble()
             b = A.createVecLeft()
@@ -187,22 +329,42 @@ def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-1
             du.x.array[:] = 0.0
             try:
                 last_info = solve_linear(A, b, du, V, solver=solver_used, rtol=rtol, debug=0)
-            except Exception as exc:  # LU singular / KSP nao convergiu -> corta o incremento
+            except Exception as exc:
                 A.destroy(); b.destroy()
-                return False, it, "solver linear falhou: {0}".format(exc)
+                return False, it, "solver linear falhou: {0}".format(exc), None
             A.destroy(); b.destroy()
             u.x.array[:] += du.x.array
             u.x.scatter_forward()
-        return False, NEWTON_MAX_IT, "Newton nao convergiu"
+        return False, NEWTON_MAX_IT, "Newton nao convergiu", None
 
     while t < period * (1.0 - 1e-12):
+        if n_conv >= max_inc:
+            raise RuntimeError(
+                "NLGEOM: numero maximo de incrementos (*STEP, INC={0}) atingido em t={1:.6g}/{2:.6g}.".format(
+                    max_inc, t, period
+                )
+            )
         dt = min(dt, period - t)
-        tau = (t + dt) / period
-        ok, its, why = newton(tau)
+        t_target = min(t + dt, period)
+        ok, its, why, rint = newton(t_target)
         if ok:
-            t += dt
+            t = t_target
+            n_conv += 1
             u_conv = u.x.array.copy()
-            history.append({"time": t, "increment": dt, "newton_iterations": its})
+            u_max_inc = float(np.max(np.linalg.norm(u_conv.reshape(-1, 3), axis=1))) if u_conv.size else 0.0
+            rf_tot = {"RFx": 0.0, "RFy": 0.0, "RFz": 0.0}
+            if rint is not None:
+                for _n, comp, d in rows:
+                    rf_tot["RF" + "xyz"[comp]] += float(rint[d])
+            history.append({
+                "increment_number": n_conv,
+                "time": t,
+                "total_time": t_total_start + t,
+                "increment": dt,
+                "newton_iterations": its,
+                "u_max": u_max_inc,
+                "RF_totals": rf_tot,
+            })
             if debug:
                 print("Incremento ok t={0:.6g} dt={1:.6g} its={2}".format(t, dt, its), flush=True)
             if not direct:
@@ -212,7 +374,7 @@ def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-1
         else:
             u.x.array[:] = u_conv
             u.x.scatter_forward()
-            history.append({"time": t + dt, "increment": dt, "failed": why})
+            history.append({"time": t + dt, "total_time": t_total_start + t + dt, "increment": dt, "failed": why})
             if direct:
                 raise RuntimeError("NLGEOM com *STATIC, DIRECT: incremento {0} falhou ({1}).".format(dt, why))
             dt *= CUTBACK
@@ -245,7 +407,38 @@ def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-1
     principals, vm = principals_algebraic(sigma_cells)
     prin_f = interpolate_cell_vector(ctx.domain, principals, "principal_stress")
     vm_f = interpolate_cell_scalar(ctx.domain, vm, "von_mises")
-    cell_pvd = write_functions_vtk(ctx.domain.comm, [cauchy_f, strain_f, prin_f, vm_f], output_base + "_cell")
+
+    # F4.1: saida local quando ha *ORIENTATION
+    local_info = None
+    cell_funcs = [cauchy_f, strain_f, prin_f, vm_f]
+    from fc_local_output import (
+        integration_point_fields, local_fields, orientation_by_cell,
+        model_for_output_step, print_system_is_local, weighted_cell_average, write_elprint_dat,
+    )
+    orient = orientation_by_cell(ctx, model)
+    if orient:
+        ip = integration_point_fields(ctx, uh, lambda _u: nf.cauchy, lambda _u: nf.green)
+        ip["eid_to_cell"] = dict(ctx.eid_to_cell)
+        s_loc, e_loc = local_fields(ip, orient)
+        s_avg = weighted_cell_average(s_loc, ip["weights"])
+        e_avg = weighted_cell_average(e_loc, ip["weights"])
+        loc_s_f = fem.Function(cauchy_f.function_space)
+        loc_s_f.name = "cauchy_stress_local"
+        loc_e_f = fem.Function(strain_f.function_space)
+        loc_e_f.name = "strain_local"
+        for c in range(ip["ncells"]):
+            loc_s_f.x.array[9 * c:9 * c + 9] = s_avg[c].reshape(9)
+            loc_e_f.x.array[9 * c:9 * c + 9] = e_avg[c].reshape(9)
+        loc_s_f.x.scatter_forward()
+        loc_e_f.x.scatter_forward()
+        cell_funcs = [cauchy_f, loc_s_f, strain_f, loc_e_f, prin_f, vm_f]
+        out_model = model_for_output_step(model, getattr(ctx, "output_step_index", None))
+        local, note = print_system_is_local(out_model)
+        dat_path = write_elprint_dat(output_base + "_elprint.dat", out_model, ip, s_loc, e_loc,
+                                     orient, local, note)
+        local_info = {"dat": dat_path, "local": local, "note": note}
+
+    cell_pvd = write_functions_vtk(ctx.domain.comm, cell_funcs, output_base + "_cell")
 
     # Forca interna (RF = f_int nos prescritos) e equilibrio na configuracao deformada.
     rv = assemble_vector(nf.res_form)
@@ -273,7 +466,7 @@ def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-1
     sum_rf = {k: totals["R" + k] + applied[k] - ext_c[k] for k in ("Fx", "Fy", "Fz")}
     mom_f = {"Mx": 0.0, "My": 0.0, "Mz": 0.0}
     force_char = moment_char = 0.0
-    for cl in step.loads:
+    for cl in global_cloads(model, step.loads):
         if cl.node not in model.nodes:
             continue
         x, y, zc = deformed(cl.node)
@@ -320,22 +513,26 @@ def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-1
     solver_info["nlgeom"] = {
         "method": "Newton-Raphson, Lagrangiano total",
         "period": period, "initial_increment": _increments(step)[0], "min_increment": dtmin,
-        "max_increment": dtmax, "direct": direct,
+        "max_increment": dtmax, "direct": direct, "max_inc": max_inc,
         "newton_rtol": NEWTON_RTOL, "newton_max_it": NEWTON_MAX_IT,
         "increments": history,
         "materials": nf.materials,
     }
+    artifacts = [
+        {"path": output_base + ".pvd", "field": "U", "location": "nodal-CG{0}".format(ctx.degree),
+         "space": "Lagrange-P{0}".format(ctx.degree)},
+        {"path": cell_pvd, "field": "S,E,PRINCIPAL,VON_MISES" + (",S_LOCAL,E_LOCAL" if local_info else ""),
+         "location": cell_location,
+         "stress": "Cauchy (NLGEOM)", "strain": "Green-Lagrange (NLGEOM)",
+         "tensor_order": "row-major XX,XY,XZ,YX,YY,YZ,ZX,ZY,ZZ"},
+        {"path": rf_pvd, "field": "RF", "location": "nodal-constrained-dofs-only"},
+        {"path": react_path, "field": "RF_totals", "location": "json"},
+    ]
+    if local_info:
+        artifacts.append({"path": local_info["dat"], "field": "S,E (elprint)", "location": "integration-points"})
     extra = {
         "honored": ["U", "S", "E", "PRINCIPAL", "VON_MISES", "RF"],
-        "artifacts": [
-            {"path": output_base + ".pvd", "field": "U", "location": "nodal-CG{0}".format(ctx.degree),
-             "space": "Lagrange-P{0}".format(ctx.degree)},
-            {"path": cell_pvd, "field": "S,E,PRINCIPAL,VON_MISES", "location": cell_location,
-             "stress": "Cauchy (NLGEOM)", "strain": "Green-Lagrange (NLGEOM)",
-             "tensor_order": "row-major XX,XY,XZ,YX,YY,YZ,ZX,ZY,ZZ"},
-            {"path": rf_pvd, "field": "RF", "location": "nodal-constrained-dofs-only"},
-            {"path": react_path, "field": "RF_totals", "location": "json"},
-        ],
+        "artifacts": artifacts,
         "reactions": payload,
         "applied": applied,
         "stress_cells": sigma_cells,
@@ -345,5 +542,7 @@ def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-1
         "analysis": "static-nlgeom",
         "u_max": float(np.max(np.linalg.norm(uh.x.array.reshape(-1, 3), axis=1))) if uh.x.array.size else 0.0,
     }
+    if local_info:
+        extra["local_output"] = local_info
     _check_fc_force_balance(extra)
     return uh, extra

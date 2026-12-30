@@ -154,8 +154,8 @@ def test_dsload_e_amplitude_recusados_em_nlgeom(tmp_path):
         CUBE_MESH + "*AMPLITUDE, NAME=A1\n0., 0., 1., 1.\n"
         + "*STEP, NLGEOM\n*STATIC\n*CLOAD, AMPLITUDE=A1\n2, 1, 10.\n*END STEP\n"
     )
-    with pytest.raises(InpNotImplementedError, match="AMPLITUDE com NLGEOM"):
-        validate_capabilities(parse_inp(str(_write(tmp_path, "amp_nl.inp", inp_amp))))
+    # Fase 8: *AMPLITUDE sob NLGEOM agora e aceita.
+    validate_capabilities(parse_inp(str(_write(tmp_path, "amp_nl.inp", inp_amp))))
 
 
 # --- *INCLUDE: relativo, aninhado, erro arquivo ausente, circular -----------

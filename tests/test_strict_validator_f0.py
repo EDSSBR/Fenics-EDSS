@@ -68,8 +68,8 @@ def _write(tmp_path: Path, name: str, text: str) -> str:
         "SOLID SECTION", "ORIENTATION",
     ),
     (
-        CUBE + "*STEP\n*STATIC, DIRECT\n*CLOAD\n2, 1, 10.\n*END STEP\n",
-        "STATIC", "DIRECT",
+        CUBE + "*STEP\n*STATIC, SOLVER=SPOOLES\n*CLOAD\n2, 1, 10.\n*END STEP\n",
+        "STATIC", "SOLVER",
     ),
     (
         CUBE + "*STEP\n*STATIC, SOLVER=SPOOLES\n*CLOAD\n2, 1, 10.\n*END STEP\n",
@@ -144,11 +144,11 @@ def test_freecad_step_inc_e_output_frequency_1_aceitos_em_estatica_linear(tmp_pa
     validate_capabilities(model)
 
 
-def test_step_inc_recusado_em_nlgeom(tmp_path):
+def test_step_inc_aceito_em_nlgeom_fase8(tmp_path):
     inp = CUBE + "*STEP, NLGEOM, INC=100\n*STATIC\n*CLOAD\n2, 1, 10.\n*END STEP\n"
     model = parse_inp(_write(tmp_path, "inc_nl.inp", inp))
-    with pytest.raises(InpNotImplementedError, match="INC=100 com NLGEOM"):
-        validate_capabilities(model)
+    validate_capabilities(model)
+    assert model.steps[0].max_inc == 100
 
 
 def test_output_frequency_diferente_de_1_recusado(tmp_path):
@@ -240,7 +240,7 @@ def test_c3d20r_recusado_como_nao_implementado_e_nao_incompleto(tmp_path):
 def test_cli_exit_2_antes_do_solve_para_parametro_e_campo_invalidos(tmp_path):
     inp_path = _write(
         tmp_path, "cli_bad.inp",
-        CUBE + "*STEP\n*STATIC, DIRECT\n*CLOAD\n2, 1, 10.\n*NODE FILE\nNT\n*END STEP\n",
+        CUBE + "*STEP\n*STATIC, SOLVER=SPOOLES\n*CLOAD\n2, 1, 10.\n*NODE FILE\nNT\n*END STEP\n",
     )
     out_dir = tmp_path / "out"
     res = subprocess.run(
@@ -249,5 +249,5 @@ def test_cli_exit_2_antes_do_solve_para_parametro_e_campo_invalidos(tmp_path):
     )
     assert res.returncode == 2
     combined = res.stdout + res.stderr
-    assert "DIRECT" in combined
+    assert "SOLVER" in combined
     assert "NT" in combined

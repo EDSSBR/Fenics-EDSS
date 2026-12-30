@@ -82,7 +82,7 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "RIGID BODY": {"NSET", "ELSET", "REF NODE", "ROT NODE"},
     "MPC": set(),
     "STEP": {"NLGEOM", "INC"},
-    "STATIC": {"NLGEOM"},
+    "STATIC": {"NLGEOM", "DIRECT"},
     "FREQUENCY": {"STORAGE", "SOLVER"},
     "BUCKLE": {"SOLVER"},
     "DYNAMIC": {"DIRECT", "ALPHA", "EXPLICIT", "SOLVER"},
@@ -322,10 +322,7 @@ def validate_capabilities(model) -> None:
                     except ValueError:
                         errors.append("L{0}: *STEP, INC={1} invalido (esperado inteiro >= 1).".format(
                             lineno, pval.strip()))
-                    else:
-                        if 0 <= step_idx < len(nl) and nl[step_idx]:
-                            errors.append("L{0}: *STEP, INC={1} com NLGEOM nao implementado (so aceito em estatica linear).".format(
-                                lineno, pval.strip()))
+
             elif key == "OUTPUT" and pname_u == "FREQUENCY" and pval.strip() != "1":
                 errors.append("L{0}: *OUTPUT, FREQUENCY={1} nao implementado (so FREQUENCY=1 em estatica linear).".format(
                     lineno, pval.strip()))
@@ -436,11 +433,33 @@ def validate_capabilities(model) -> None:
         if is_nl and getattr(step, "body_loads", None):
             errors.append("Passo {0}: *DLOAD GRAV/CENTRIF com NLGEOM nao implementado (no CalculiX a "
                           "forca centrifuga usa a configuracao deformada).".format(n))
-        if is_nl and (
-            any(cl.amplitude for cl in step.loads)
-            or any(bc.amplitude for bc in step.boundary)
-        ):
-            errors.append("Passo {0}: *AMPLITUDE com NLGEOM nao implementado (use estatica linear).".format(n))
+        if is_nl:
+            # Fase 8: *AMPLITUDE em *CLOAD/*BOUNDARY agora e aceita sob NLGEOM.
+            # Vinculos F2 (*EQUATION, *MPC, *RIGID BODY, *SPRING) continuam recusados sob NLGEOM (D1).
+            if getattr(step, "equations", None) or getattr(model, "equations", None):
+                errors.append("Passo {0}: *EQUATION com NLGEOM nao implementado.".format(n))
+            if getattr(model, "mpcs", None):
+                errors.append("Passo {0}: *MPC com NLGEOM nao implementado.".format(n))
+            if getattr(model, "rigid_bodies", None):
+                errors.append("Passo {0}: *RIGID BODY com NLGEOM nao implementado.".format(n))
+            if getattr(model, "springs", None):
+                errors.append("Passo {0}: *SPRING com NLGEOM nao implementado.".format(n))
+            # *TRANSFORM + *BOUNDARY parcial sob NLGEOM: so aceita quando os 3 DOFs locais (1,2,3) estao prescritos.
+            if getattr(model, "transforms", None):
+                from fc_constraints import transform_node_map
+                tnodes = transform_node_map(model)
+                bc_dofs_by_node = {}
+                for bc in list(getattr(model, "initial_boundary", [])) + list(step.boundary):
+                    if int(bc.node) in tnodes and 1 <= int(bc.dof) <= 3:
+                        bc_dofs_by_node.setdefault(int(bc.node), set()).add(int(bc.dof))
+                partial_t = sorted(nd for nd, ds in bc_dofs_by_node.items() if ds != {1, 2, 3})
+                if partial_t:
+                    errors.append(
+                        "Passo {0}: *BOUNDARY parcial em no com *TRANSFORM sob NLGEOM nao implementado "
+                        "(nos: {1}; prescreva os 3 DOFs locais 1,2,3 ou remova NLGEOM).".format(
+                            n, partial_t[:5]
+                        )
+                    )
         if is_nl and step.analysis_type == "heat":
             errors.append("Passo {0}: NLGEOM em passo termico nao implementado.".format(n))
 

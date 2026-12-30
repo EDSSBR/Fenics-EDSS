@@ -323,6 +323,13 @@ class Step:
     heat_direct: bool = False
     heat_increments: Optional[List[float]] = None
     heat_deltmx: Optional[float] = None
+    # Fase 8: controle incremental (NLGEOM / *PLASTIC)
+    total_time_start: float = 0.0
+    max_inc: int = 100
+    step_loads_spec: Optional[List[Tuple[int, int, float, Optional[str], float]]] = None
+    step_bcs_spec: Optional[List[Tuple[int, int, float, Optional[str], float]]] = None
+    step_dloads_spec: Optional[List[Tuple[int, str, float, Optional[str], float]]] = None
+    step_body_spec: Optional[List[Tuple[BodyLoad, Optional[str], float]]] = None
 
 
 @dataclass
@@ -1424,6 +1431,13 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                     if current_step.nlgeom_param == "YES":
                         current_step.nlgeom = True
                         model.nlgeom = True
+                elif pname.strip().upper() == "INC":
+                    try:
+                        iv = int(pval.strip())
+                        if iv >= 1:
+                            current_step.max_inc = iv
+                    except ValueError:
+                        pass
             for param in current_step.step_params:
                 pname = param.split("=", 1)[0].strip().upper()
                 if (key, pname) in EXPLICITLY_IGNORED_PARAMS:
@@ -2155,6 +2169,9 @@ def effective_steps(model: INPModel) -> List[Step]:
     fm_state: Dict[Tuple[int, str], Tuple[float, float, Optional[str], Optional[str]]] = {}
     rd_state: Dict[Tuple[int, str], Tuple[float, float, Optional[str], Optional[str]]] = {}
     temp_state: Dict[int, Tuple[float, Optional[str]]] = {}
+    prev_bc_eff: Dict[Tuple[int, int], float] = {k: v for k, (v, _a) in bc_state.items()}
+    prev_cl_eff: Dict[Tuple[int, int], float] = {}
+    prev_dl_eff: Dict[Tuple[int, str], float] = {}
     total_time = 0.0
 
     def _expand_surface_face_target(target: str, label: str, prefix: str, card: str, ln: int) -> List[Tuple[int, str]]:
@@ -2177,19 +2194,26 @@ def effective_steps(model: INPModel) -> List[Step]:
     for step in model.steps:
         inc = list(step.static_increments or [])
         period = inc[1] if len(inc) >= 2 and inc[1] > 0 else 1.0
+        step_t_start = total_time
         total_time += period
+        # Especificacoes por passo preservando *AMPLITUDE (STEP TIME e TOTAL TIME) para NLGEOM/*PLASTIC.
+        cur_bc_amp: Dict[Tuple[int, int], Tuple[float, Optional[str]]] = {}
+        cur_cl_terms: Dict[Tuple[int, int], List[Tuple[float, Optional[str]]]] = {}
+        cur_dl_terms: Dict[Tuple[int, str], List[Tuple[float, Optional[str]]]] = {}
 
         if step.boundary_op_new:
             bc_state = {}
         for bc in step.boundary:
             fac, keep_amp = _amp_eval(bc.amplitude, period, total_time)
             bc_state[(bc.node, bc.dof)] = (bc.value if keep_amp else bc.value * fac, keep_amp)
+            cur_bc_amp[(bc.node, bc.dof)] = (bc.value, bc.amplitude)
 
         if step.cload_op_new:
             cl_state = {}
         this_cl: Dict[Tuple[int, int], Tuple[float, Optional[str]]] = {}
         for cl in step.loads:
             key = (cl.node, cl.dof)
+            cur_cl_terms.setdefault(key, []).append((cl.value, cl.amplitude))
             fac, keep_amp = _amp_eval(cl.amplitude, period, total_time)
             prev_v, prev_a = this_cl.get(key, (0.0, None))
             if keep_amp and (prev_v == 0.0 or prev_a == keep_amp):
@@ -2243,6 +2267,7 @@ def effective_steps(model: INPModel) -> List[Step]:
             fac, keep_amp = _amp_eval(dl.amplitude, period, total_time)
             for eid in _dload_elements(dl.elset):
                 key = (eid, dl.face)
+                cur_dl_terms.setdefault(key, []).append((dl.value, dl.amplitude))
                 prev_v, prev_a = this_dl.get(key, (0.0, None))
                 if keep_amp and (prev_v == 0.0 or prev_a == keep_amp):
                     this_dl[key] = (prev_v + dl.value, keep_amp)
@@ -2253,6 +2278,7 @@ def effective_steps(model: INPModel) -> List[Step]:
             for eid, pface, val, amp_n in _dsload_to_face_loads(ds):
                 fac, keep_amp = _amp_eval(amp_n, period, total_time)
                 key = (eid, pface)
+                cur_dl_terms.setdefault(key, []).append((val, amp_n))
                 prev_v, prev_a = this_dl.get(key, (0.0, None))
                 if keep_amp and (prev_v == 0.0 or prev_a == keep_amp):
                     this_dl[key] = (prev_v + val, keep_amp)
@@ -2457,6 +2483,59 @@ def effective_steps(model: INPModel) -> List[Step]:
 
         eff.body_loads = eff_body
         eff.equations = list(eq_state)
+        eff.total_time_start = step_t_start
+        eff.max_inc = int(getattr(step, "max_inc", 100) or 100)
+
+        # Montar especificacoes incrementais (base_ou_target, amp_name_ou_None, prev_eff)
+        eff_bc_map = {(b.node, b.dof): b.value for b in eff_bcs}
+        bcs_spec = []
+        for (n, d), (v, a) in bc_state.items():
+            pv = prev_bc_eff.get((n, d), 0.0)
+            if (n, d) in cur_bc_amp and cur_bc_amp[(n, d)][1]:
+                bcs_spec.append((n, d, cur_bc_amp[(n, d)][0], cur_bc_amp[(n, d)][1], pv))
+            elif a:
+                bcs_spec.append((n, d, v, a, pv))
+            else:
+                bcs_spec.append((n, d, eff_bc_map[(n, d)], None, pv))
+        eff.step_bcs_spec = bcs_spec
+        prev_bc_eff = dict(eff_bc_map)
+
+        eff_cl_map = {(c.node, c.dof): c.value for c in eff_loads}
+        loads_spec = []
+        for (n, d), (v, a) in cl_state.items():
+            pv = prev_cl_eff.get((n, d), 0.0)
+            if (n, d) in cur_cl_terms and any(ta for _tv, ta in cur_cl_terms[(n, d)]):
+                # Carga com AMPLITUDE neste passo: cada termo soma base*amp(t) (ou rampa se termo sem amp)
+                for idx_t, (tv, ta) in enumerate(cur_cl_terms[(n, d)]):
+                    loads_spec.append((n, d, tv, ta, pv if (ta is None and idx_t == 0) else 0.0))
+            elif a:
+                loads_spec.append((n, d, v, a, pv))
+            else:
+                loads_spec.append((n, d, eff_cl_map[(n, d)], None, pv))
+        # Cargas que existiam no passo anterior e foram zeradas por OP=NEW: rampa ate 0
+        for (n, d), pv in prev_cl_eff.items():
+            if (n, d) not in cl_state and abs(pv) > 0.0:
+                loads_spec.append((n, d, 0.0, None, pv))
+        eff.step_loads_spec = loads_spec
+        prev_cl_eff = dict(eff_cl_map)
+
+        eff_dl_map = {(int(d.elset), d.face): d.value for d in eff_dloads}
+        dloads_spec = []
+        for (e, f), (v, a) in sorted(dl_state.items()):
+            pv = prev_dl_eff.get((e, f), 0.0)
+            if (e, f) in cur_dl_terms and any(ta for _tv, ta in cur_dl_terms[(e, f)]):
+                for idx_t, (tv, ta) in enumerate(cur_dl_terms[(e, f)]):
+                    dloads_spec.append((e, f, tv, ta, pv if (ta is None and idx_t == 0) else 0.0))
+            elif a:
+                dloads_spec.append((e, f, v, a, pv))
+            else:
+                dloads_spec.append((e, f, eff_dl_map[(e, f)], None, pv))
+        for (e, f), pv in prev_dl_eff.items():
+            if (e, f) not in dl_state and abs(pv) > 0.0:
+                dloads_spec.append((e, f, 0.0, None, pv))
+        eff.step_dloads_spec = dloads_spec
+        prev_dl_eff = dict(eff_dl_map)
+
         out.append(eff)
     return out
 
