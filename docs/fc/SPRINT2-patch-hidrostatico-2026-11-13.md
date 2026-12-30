@@ -179,7 +179,7 @@ Na Nitro, sem alterar containers persistentes:
 ```bash
 docker run --rm --name fenics-fc-sprint2-fullsuite \
   --cpus=2 --memory=4g --memory-swap=4g \
-  -v /mnt/MAIN/000_VALDIR/GIT_PJR/FemEDSS/Fenics-EDSS:/app \
+  -v /mnt/MAIN/001_EDSS/GIT_PJR/FemEDSS/Fenics-EDSS:/app \
   -w /app edss/fenicsx:dev \
   python3 -m pytest /app/tests -v --tb=short
 ```

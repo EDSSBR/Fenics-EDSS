@@ -26,7 +26,7 @@ Fenics-EDSS/
 
 ## Ambientes
 
-- **Nitro** (dev/test): `/run/media/valdir/MAIN/000_VALDIR/GIT_PJR/FemEDSS/Fenics-EDSS`
+- **Nitro** (dev/test): `/run/media/valdir/MAIN/001_EDSS/GIT_PJR/FemEDSS/Fenics-EDSS`
 - **Avell** (prod): `/home/valdir/000_VALDIR/00_CAE/FemEDSS/Fenics-EDSS`
 
 
