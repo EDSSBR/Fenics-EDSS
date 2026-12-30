@@ -150,9 +150,15 @@ def inp_node_to_geom(domain, model, atol: float = 1e-9) -> Dict[int, int]:
         in_elements = {n for el in model.elements.values() for n in el.nodes}
         mapping_igi: Dict[int, int] = {}
         ok_igi = True
+        is_hex20 = first_el.type.upper() in ("C3D20", "C3D20R")
         for gi, g_idx in enumerate(igi):
             g_i = int(g_idx)
-            if g_i < 0 or g_i >= len(orig_nids):
+            if g_i < 0:
+                ok_igi = False
+                break
+            if g_i >= len(orig_nids):
+                if is_hex20:
+                    continue
                 ok_igi = False
                 break
             nid = orig_nids[g_i]

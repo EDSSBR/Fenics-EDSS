@@ -32,6 +32,8 @@ def has_linear_constraints(model, step) -> bool:
         return True
     if getattr(model, "rigid_bodies", None):
         return True
+    if getattr(model, "ties", None):
+        return True
     if getattr(step, "equations", None) or getattr(model, "equations", None):
         return True
     if getattr(model, "transforms", None):
@@ -368,8 +370,8 @@ def _rigid_body_dependent_dofs(model, rb_auto_nodes) -> Dict[Tuple[int, int], in
     return out
 
 
-def _collect_constraint_rows(model, step, rb_auto_nodes, dof_of, coords_of):
-    """Monta todas as linhas de restricao linear de *EQUATION e *RIGID BODY."""
+def _collect_constraint_rows(model, step, rb_auto_nodes, dof_of, coords_of, dirichlet_dofs=None):
+    """Monta todas as linhas de restricao linear de *EQUATION, *RIGID BODY e *TIE."""
     eq_rows: List[List[Tuple[int, float]]] = []
 
     for eq in getattr(step, "equations", []):
@@ -407,6 +409,18 @@ def _collect_constraint_rows(model, step, rb_auto_nodes, dof_of, coords_of):
             eq_rows.append([(dof_of(p, 1), 1.0), (u_ref[0], -1.0), (th[1], -rz), (th[2], ry)])
             eq_rows.append([(dof_of(p, 2), 1.0), (u_ref[1], -1.0), (th[0], rz), (th[2], -rx)])
             eq_rows.append([(dof_of(p, 3), 1.0), (u_ref[2], -1.0), (th[0], -ry), (th[1], rx)])
+
+    if getattr(model, "ties", None):
+        from fc_contact import tie_constraint_rows
+        dset = set(dirichlet_dofs) if dirichlet_dofs is not None else set()
+        if dirichlet_dofs is None:
+            bcs = step.boundary if step.boundary is not None else model.boundary
+            for bc in bcs:
+                try:
+                    dset.add(dof_of(int(bc.node), int(bc.dof)))
+                except Exception:
+                    pass
+        eq_rows.extend(tie_constraint_rows(model, dof_of, dirichlet_dofs=dset))
 
     return eq_rows, rot_nodes_set
 

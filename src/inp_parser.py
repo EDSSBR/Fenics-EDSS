@@ -134,6 +134,17 @@ class SurfaceLoad:
 
 
 @dataclass
+class TieConstraint:
+    """*TIE, NAME=..., POSITION TOLERANCE=..., ADJUST=YES|NO (CCX 2.23, 7.136)."""
+    name: str
+    slave_surface: str
+    master_surface: str
+    position_tolerance: Optional[float] = None
+    adjust: bool = True
+    line: int = 0
+
+
+@dataclass
 class Surface:
     """*SURFACE, NAME=..., TYPE=ELEMENT|NODE (manual CCX 2.23, 7.129)."""
     name: str
@@ -377,6 +388,8 @@ class INPModel:
     # Fase 7: *INITIAL CONDITIONS (tipo, alvo, dof, valor, linha) e *DAMPING Rayleigh (alpha, beta, linha)
     initial_conditions: List[Tuple[str, str, int, float, int]] = field(default_factory=list)
     rayleigh: Optional[Tuple[float, float, int]] = None
+    # Fase 9: *TIE
+    ties: List[TieConstraint] = field(default_factory=list)
 
 
 
@@ -1108,6 +1121,61 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
         if key == "INCLUDE":
             # O conteudo ja foi expandido por expand_includes(); so avanca o cabecalho.
             i += 1
+            continue
+
+        if key == "TIE":
+            if current_step is not None:
+                raise FCProfileError(
+                    "L{0}: *TIE deve ser declarado antes de *STEP (nivel de modelo).".format(lineno)
+                )
+            tname = _param_val(line, "NAME")
+            if not tname:
+                raise FCProfileError("L{0}: *TIE sem parametro NAME=. Cartao: {1}".format(lineno, line))
+            tol_s = _param_val(line, "POSITION TOLERANCE")
+            pos_tol = None
+            if tol_s is not None:
+                try:
+                    pos_tol = float(tol_s)
+                except ValueError as exc:
+                    raise FCProfileError(
+                        "L{0}: *TIE POSITION TOLERANCE invalido: {1}".format(lineno, line)
+                    ) from exc
+            adj_s = _param_val(line, "ADJUST")
+            adjust = True
+            if adj_s is not None:
+                adj_u = adj_s.strip().upper()
+                if adj_u == "YES":
+                    adjust = True
+                elif adj_u == "NO":
+                    adjust = False
+                else:
+                    raise FCProfileError(
+                        "L{0}: *TIE ADJUST={1} invalido (use YES ou NO).".format(lineno, adj_s)
+                    )
+            i += 1
+            n_pairs = 0
+            while i < len(lines) and not _is_keyword_line(lines[i]):
+                raw = lines[i].strip()
+                if raw and not raw.startswith("**"):
+                    parts = [p.strip() for p in raw.split(",") if p.strip()]
+                    if len(parts) < 2:
+                        raise FCProfileError(
+                            "L{0}: *TIE espera 'superficie_escrava, superficie_mestra'. Linha: {1}".format(
+                                i + 1, raw
+                            )
+                        )
+                    model.ties.append(TieConstraint(
+                        name=tname,
+                        slave_surface=parts[0],
+                        master_surface=parts[1],
+                        position_tolerance=pos_tol,
+                        adjust=adjust,
+                        line=lineno,
+                    ))
+                    n_pairs += 1
+                i += 1
+            if n_pairs == 0:
+                raise FCProfileError("L{0}: *TIE '{1}' sem par de superficies.".format(lineno, tname))
             continue
 
         if key == "SURFACE":

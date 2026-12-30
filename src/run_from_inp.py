@@ -549,6 +549,10 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
         })
         return {"parse_only": True, "model": model, "report": payload}
 
+    if getattr(model, "ties", None):
+        from fc_contact import resolve_tie_bindings
+        resolve_tie_bindings(model, adjust=True, debug=debug)
+
     steps = effective_steps(model)
     nl_flags = nlgeom_by_step(model)
     nl_state = {}

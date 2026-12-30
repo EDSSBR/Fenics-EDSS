@@ -36,7 +36,7 @@ IMPLEMENTED_KEYWORDS = {
     "NODE", "ELEMENT", "NSET", "ELSET", "SURFACE", "INCLUDE", "HEADING",
     "MATERIAL", "ELASTIC", "DENSITY", "CONDUCTIVITY", "HYPERELASTIC", "PLASTIC",
     "SOLID SECTION", "BOUNDARY", "CLOAD", "DLOAD", "DSLOAD", "AMPLITUDE",
-    "EQUATION", "SPRING", "RIGID BODY", "MPC", "ORIENTATION", "TRANSFORM",
+    "EQUATION", "SPRING", "RIGID BODY", "MPC", "TIE", "ORIENTATION", "TRANSFORM",
     "STEP", "STATIC", "FREQUENCY", "BUCKLE", "HEAT TRANSFER", "END STEP",
     "DYNAMIC", "MODAL DYNAMIC", "STEADY STATE DYNAMICS", "DAMPING", "MODAL DAMPING",
     "INITIAL CONDITIONS",
@@ -81,6 +81,7 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "EQUATION": {"REMOVE", "REMOVE ALL"},
     "SPRING": {"ELSET"},
     "RIGID BODY": {"NSET", "ELSET", "REF NODE", "ROT NODE"},
+    "TIE": {"NAME", "POSITION TOLERANCE", "ADJUST"},
     "MPC": set(),
     "STEP": {"NLGEOM", "INC"},
     "STATIC": {"NLGEOM", "DIRECT"},
@@ -132,7 +133,7 @@ NOT_IMPLEMENTED_KEYWORDS = {
     "SENSITIVITY", "GREEN", "NO ANALYSIS", "MATRIX ASSEMBLE", "CRACK PROPAGATION", "HCF",
     "CONSTRAINT", "DESIGN RESPONSE", "DESIGN VARIABLES", "FEASIBLE DIRECTION",
     "FILTER", "GEOMETRIC CONSTRAINT", "OBJECTIVE", "ROBUST DESIGN",
-    "CONTACT PAIR", "SURFACE INTERACTION", "SURFACE BEHAVIOR", "FRICTION", "GAP", "TIE",
+    "CONTACT PAIR", "SURFACE INTERACTION", "SURFACE BEHAVIOR", "FRICTION", "GAP",
     "CLEARANCE", "CONTACT DAMPING", "GAP CONDUCTANCE", "GAP HEAT GENERATION",
     "CHANGE CONTACT TYPE", "CHANGE FRICTION", "CHANGE SURFACE BEHAVIOR",
     "CONTACT FILE", "CONTACT OUTPUT", "CONTACT PRINT", "SECTION PRINT",
@@ -643,6 +644,30 @@ def validate_capabilities(model) -> None:
             errors.append(
                 "L{0}: passo {1}: *PLASTIC em analise {2} nao implementado "
                 "(plasticidade J2 implementada apenas para *STATIC).".format(step.line, n, step.analysis_type)
+            )
+
+    # Fase 9: validacao de *TIE (superficies existentes e mestra TYPE=ELEMENT).
+    surfs_up = {k.upper(): v for k, v in getattr(model, "surfaces", {}).items()}
+    for tie in getattr(model, "ties", []) or []:
+        s_sf = surfs_up.get(tie.slave_surface.upper())
+        m_sf = surfs_up.get(tie.master_surface.upper())
+        if s_sf is None:
+            errors.append(
+                "L{0}: *TIE '{1}' referencia superficie escrava inexistente '{2}'.".format(
+                    tie.line, tie.name, tie.slave_surface
+                )
+            )
+        if m_sf is None:
+            errors.append(
+                "L{0}: *TIE '{1}' referencia superficie mestra inexistente '{2}'.".format(
+                    tie.line, tie.name, tie.master_surface
+                )
+            )
+        elif m_sf.surf_type != "ELEMENT":
+            errors.append(
+                "L{0}: *TIE '{1}' exige superficie mestra TYPE=ELEMENT ('{2}' e TYPE={3}).".format(
+                    tie.line, tie.name, tie.master_surface, m_sf.surf_type
+                )
             )
 
     # Validacao dos campos de saida ANTES do solve (D1).
