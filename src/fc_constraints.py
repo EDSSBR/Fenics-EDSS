@@ -374,8 +374,22 @@ def _collect_constraint_rows(model, step, rb_auto_nodes, dof_of, coords_of, diri
     """Monta todas as linhas de restricao linear de *EQUATION, *RIGID BODY e *TIE."""
     eq_rows: List[List[Tuple[int, float]]] = []
 
+    eq_transforms = transform_node_map(model) if getattr(model, "transforms", None) else {}
     for eq in getattr(step, "equations", []):
-        row = [(dof_of(int(ntok), int(dof_v)), float(coef_v)) for ntok, dof_v, coef_v in eq.terms]
+        row = []
+        for term_index, (ntok, dof_v, coef_v) in enumerate(eq.terms):
+            nid = int(ntok)
+            dof_v = int(dof_v)
+            if nid in eq_transforms and dof_v in (1, 2, 3):
+                # CCX 2.23 sec. 7.135: *TRANSFORM tambem define o sistema local das MPC (*EQUATION).
+                axes = transform_axes(eq_transforms[nid], coords_of(nid))
+                axis = axes[:, dof_v - 1]
+                order = sorted(range(3), key=lambda k: -abs(float(axis[k])))
+                for k in order:
+                    if float(axis[k]) != 0.0 and abs(float(axis[k])) > 1e-15:
+                        row.append((dof_of(nid, k + 1), float(coef_v) * float(axis[k])))
+            else:
+                row.append((dof_of(nid, dof_v), float(coef_v)))
         eq_rows.append(row)
 
     elsets_up = {k.upper(): v for k, v in model.elsets.items()}
@@ -622,6 +636,34 @@ def solve_static_with_constraints(
         n_eq = len(eq_rows)
         eq_rows = list(eq_rows) + local_rows
         rhs_rows = [0.0] * n_eq + local_rhs
+    # Nos auxiliares: no CCX, DOFs que nao aparecem em restricoes, molas ou cargas
+    # sao inativos. Sem remove-los, a matriz fica singular (opt2).
+    if aux_nodes:
+        used_dofs = {int(d) for row in eq_rows for d, coef in row if float(coef) != 0.0}
+        preserve = set()
+        for sel in getattr(model, "spring_elements", {}).values():
+            preserve.update(int(n) for n in sel.nodes)
+        for rb in getattr(model, "rigid_bodies", []) or []:
+            if rb.ref_node is not None:
+                preserve.add(int(rb.ref_node))
+            if rb.rot_node is not None:
+                preserve.add(int(rb.rot_node))
+        candidates = []
+        for nid in aux_nodes:
+            if nid < 0 or nid in preserve:
+                continue
+            for k in range(3):
+                d = aux_map[nid] + k
+                if d not in used_dofs and d not in dirichlet and float(f_ext[d]) == 0.0:
+                    candidates.append(d)
+        if candidates:
+            Kc = abs(K_ext).tocsc()
+            Kr = abs(K_ext).tocsr()
+            for d in candidates:
+                if Kc.getcol(d).nnz == 0 or float(Kc.getcol(d).sum()) == 0.0:
+                    if float(Kr.getrow(d).sum()) == 0.0:
+                        dirichlet[d] = 0.0
+
     T, u_0, ind_dofs = build_transformation(n_ext, eq_rows, dirichlet, equation_info=equation_info, eq_rhs=rhs_rows)
     K_red = (T.T @ K_ext @ T).tocsr()
     f_red = T.T @ (f_ext - K_ext @ u_0)

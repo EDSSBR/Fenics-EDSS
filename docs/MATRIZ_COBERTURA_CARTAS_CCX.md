@@ -19,9 +19,9 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*SURFACE` | suportada (`ELEMENT` e `NODE`, extensível) | 1 (concluída) | 0013 - SURFACE_oneel20df2 |
 | `*INCLUDE` | suportada (`INPUT=`, relativo e aninhado) | 1 (concluída) | 0016 - INCLUDE_opt3 |
 | `*ORIENTATION` | parcial (retangular e cilíndrica, com rotação adicional; por `*DISTRIBUTION` e `DEFINITION=` recusadas) | 4 | 0028 - ORIENTATION_c3d6 |
-| `*TRANSFORM` | implementada (TYPE=R e TYPE=C, estática linear) | 4 | 0029 - TRANSFORM_beamptrans |
+| `*TRANSFORM` | implementada (TYPE=R e TYPE=C, estática linear); F11a: define também os eixos de *EQUATION | 4 | 0029 - TRANSFORM_beamptrans |
 | `*DISTRIBUTION` | recusada | 4 | 0030 - DISTRIBUTION_beampo4 |
-| `*NORMAL` | implementada (Fase 10: cascas e orientação de vigas) | 10 | 0069 - NORMAL_shellnor |
+| `*NORMAL` | implementada (Fase 10: cascas e orientação de vigas); F11a: normal oposta ou perpendicular à conectividade recusada com exit 2, como o CCX rejeita | 10 | 0069 - NORMAL_shellnor |
 | `*NODAL THICKNESS` | recusada | 10 | 0066 - SHELL_SECTION_shell1 |
 
 ### Materiais
@@ -29,7 +29,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
 | `*MATERIAL` | suportada/parcial | existente | 0001 - Beam_2elem |
-| `*ELASTIC` | parcial (isotrópico, ORTHO, ENGINEERING CONSTANTS e ANISO; tabela de temperatura sem campo de temperatura usa a primeira temperatura, como o CCX) | existente; anisotrópico em 4 | 0031 - ELASTIC_ANISO_aniso |
+| `*ELASTIC` | parcial (isotrópico, ORTHO, ENGINEERING CONSTANTS e ANISO; tabela de temperatura sem campo de temperatura usa a primeira temperatura, como o CCX; F11a: estática linear termomecânica usa E e ν da temperatura) | existente; anisotrópico em 4 | 0031 - ELASTIC_ANISO_aniso |
 | `*HYPERELASTIC` | parcial (só NEO HOOKE) | existente; Ogden em 8 | 0003 - Beam_hyper; Ogden: 0052 - HYPERELASTIC_OGDEN_beamog |
 | `*DENSITY` | suportada (constante; D7 água se ausente; tabela T recusada) | 0 (concluída) | 0011 - DENSITY_achtelg |
 | `*EXPANSION` | implementada (F6: estática com `*TEMPERATURE`, ISO/ORTHO/ANISO) | 0 / 6 | 0033 - EXPANSION_beam8t |
@@ -72,7 +72,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
 | `*BOUNDARY` | parcial | existente | 0001 - Beam_2elem |
-| `*EQUATION` | suportada em estática linear (homogênea, não homogênea via nó prescrito, `NSET`, `REMOVE`/`REMOVE ALL`) | 2 (concluída) | 0017 - EQUATION_achtel2 |
+| `*EQUATION` | suportada em estática linear (homogênea, não homogênea via nó prescrito, `NSET`, `REMOVE`/`REMOVE ALL`); F11a: em eixos locais de *TRANSFORM; DOFs inativos de nós auxiliares removidos | 2 (concluída) | 0017 - EQUATION_achtel2 |
 | `*MPC` | recusada explicitamente (`PLANE`/`STRAIGHT`/`BEAM`/`USER` são não lineares no CCX 2.23 sec. 7.92 -> Fase 8; `MEANROT` pendente) | 2 / 8 | 0018 - MPC_beammpc |
 | `*RIGID BODY` | suportada em estática linear (`NSET`/`ELSET`, `REF NODE`/`ROT NODE` ou padrões; `NLGEOM` recusado -> Fase 8) | 2 (concluída); NLGEOM em 8 | 0019 - RIGID_BODY_beamrb |
 | `*TIE` | parcial (F9: linear, POSITION TOLERANCE, ADJUST) | 2 / 9 | 0023 - TIE_beamptied1 |
@@ -107,7 +107,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*STEP` | suportada (`NLGEOM=YES|NO`, `INC=N`); F11a: INC verificado também em dinâmica e contato | 8 (concluída) | 0001 - Beam_2elem |
 | `*END STEP` | suportada/parcial | existente | 0001 - Beam_2elem |
 | `*STATIC` | suportada (`DIRECT`, incrementos automáticos com cutback/crescimento) | 8 (concluída) | 0001 - Beam_2elem |
-| `*FREQUENCY` | suportada (SLEPc GHEP/shift-invert, faixa Hz, STORAGE, corpo rígido, participação/massa efetiva, D7, vínculos F2; PERTURBATION/GLOBAL/CYCMPC/NLGEOM recusados); F11a: 4º campo de escala seletiva de massa recusado | 5 (branch fase5) | 0020 - SPRING_FREQUENCY_spring3 |
+| `*FREQUENCY` | suportada (SLEPc GHEP/shift-invert, faixa Hz, STORAGE, corpo rígido, participação/massa efetiva, D7, vínculos F2; PERTURBATION/GLOBAL/CYCMPC/NLGEOM recusados); F11a: 4º campo de escala seletiva de massa recusado; F11a: faixa de frequências recusada em cascas/vigas nativas | 5 (branch fase5) | 0020 - SPRING_FREQUENCY_spring3 |
 | `*BUCKLE` | suportada (pré-carga estática linear + K_g, SLEPc GHEP, vínculos F2; NLGEOM/HYPERELASTIC recusados) | 5 (branch fase5) | 0032 - BUCKLE_beam8b |
 | `*HEAT TRANSFER` | implementada (STEADY STATE; transiente só com DIRECT) | existente; transiente em 6 | 0007 - Beam_thermal |
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | recusada | 6 | 0040 - UNCOUPLED_TEMP_DISP_thermomech2 |
@@ -127,7 +127,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
-| `*CLOAD` | parcial | existente | 0001 - Beam_2elem |
+| `*CLOAD` | parcial; F11a: momento de flexão concentrado em viga nativa e força transversal em B31 de um único elemento recusados (diferença > 5% contra o CCX) | existente | 0001 - Beam_2elem |
 | `*DLOAD` | parcial (`P1..P6`, `GRAV`, `CENTRIF` + `AMPLITUDE` sem NLGEOM) | 1 (concluída); seguidora em 8 | 0012 - DLOAD_achtelc |
 | `*DSLOAD` | parcial (pressão `P` em superfície `ELEMENT` + `OP`/`AMPLITUDE`, sem NLGEOM) | 1 (concluída); seguidora em 8 | 0014 - DSLOAD_beamd3 |
 | `*AMPLITUDE` | suportada em estática linear, `NLGEOM` e `*PLASTIC` (`STEP TIME`/`TOTAL TIME`, `SHIFTX`/`SHIFTY`) | 1 e 8 (concluídas) | 0015 - AMPLITUDE_FRICTION_friction3 |
@@ -217,3 +217,6 @@ Ver docs/Fases/FASE_06_termica.md. Condução permanente com CFLUX/DFLUX/FILM, e
 ## Fase 11a (30/12/2026)
 
 Classificação da suíte oficial do CCX 2.23 em docs/Fases/FASE_11a_suite_oficial.md. CPS/CPE (F11b) e CAX (F11c) continuam recusados explicitamente. CFD e eletromagnetismo continuam recusados (D3). Nenhum aceite silencioso restante.
+
+Atualização sobre a F10 (dev 1cbf031): correções de *ELASTIC dependente de temperatura (a rigidez usa E e ν da temperatura), *EQUATION com *TRANSFORM, Newton em rotação de corpo rígido e número de modos em cascas/vigas nativas. Zero falhas e zero aceites silenciosos na suíte oficial.
+

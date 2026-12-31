@@ -228,8 +228,15 @@ def parse_dat(path):
             if current is not None:
                 n = 3 if current["field"] == "U" else 1
                 toks = parts[1:]
+                local = False
+                # O CCX marca com L os deslocamentos impressos no sistema local do *TRANSFORM.
+                if current["field"] == "U" and len(toks) == 4 and toks[-1] == "L":
+                    local = True
+                    toks = toks[:-1]
                 if len(toks) == n and all(re.fullmatch(NUM, t) for t in toks):
                     current["values"][int(parts[0])] = toks
+                    if local:
+                        current.setdefault("local_nodes", []).append(int(parts[0]))
                 else:
                     current = None
             elif mode:
@@ -546,6 +553,95 @@ def collect_pairs(mapped, refs, factor):
     return pairs, ambiguous
 
 
+def expanded_beam_coordinates(path):
+    coords, rounding = {}, {}
+    inside = False
+    for line in read_text(path).splitlines():
+        if line.startswith("    2C"):
+            inside = True
+            continue
+        if inside:
+            if line.startswith(" -3"):
+                break
+            if line.startswith(" -1"):
+                try:
+                    nid = int(line[3:13])
+                    toks = [line[13 + 12*j:25 + 12*j].strip() for j in range(3)]
+                    coords[nid] = tuple(number(t) for t in toks)
+                    rounding[nid] = math.sqrt(sum(half_unit(t) ** 2 for t in toks))
+                except ValueError:
+                    continue
+    return coords, rounding
+
+
+def expand_beam_reference(path, model, mapped, merged, selected, rotations=None):
+    """Viga nativa x FRD do CCX: o CCX grava os nos da secao expandida.
+
+    Reconstroi o deslocamento da secao com translacao e rotacao nativas. A associacao
+    usa somente a geometria, nunca os deslocamentos.
+    """
+    if not path or any(n in mapped for n in merged):
+        return mapped, merged
+    types = {el.type.upper() for el in model.elements.values()}
+    if not types or not types <= {"B31", "B32", "B32R"}:
+        return mapped, merged
+    import numpy as np
+    coords, rounding = expanded_beam_coordinates(path)
+    original = {int(n): np.array([v.x, v.y, v.z], dtype=float) for n, v in model.nodes.items()}
+    groups = {}
+    for el in model.elements.values():
+        a = original[int(el.nodes[0])]
+        b = original[int(el.nodes[-1])]
+        axis = b-a
+        length = float(np.linalg.norm(axis))
+        if length == 0:
+            continue
+        axis /= length
+        for nid0 in el.nodes:
+            nid = int(nid0)
+            if nid not in mapped or nid in groups:
+                continue
+            candidates = []
+            for en, xyz in coords.items():
+                if en not in merged:
+                    continue
+                delta = np.array(xyz)-original[nid]
+                along = abs(float(delta @ axis))
+                if along <= rounding[en] + 32*sys.float_info.epsilon*max(1.0,length):
+                    candidates.append(en)
+            if len(candidates) >= 2:
+                groups[nid] = candidates
+
+    out_map, out_ref = {}, {}
+    for nid, ens in groups.items():
+        points = np.array([coords[e] for e in ens], dtype=float)
+        center = points.mean(axis=0)
+        tol = max(rounding[e] for e in ens) + 32*sys.float_info.epsilon*max(1.0, float(np.linalg.norm(original[nid])))
+        if float(np.linalg.norm(center-original[nid])) > tol:
+            continue
+        translation = np.array(mapped[nid][0], dtype=float)
+        if rotations is not None and nid in rotations:
+            # Cinematica linear da secao: inclui a torcao, cujo deslocamento medio
+            # no eixo e zero. Compara com cada no expandido, sem arredondar a referencia.
+            theta = np.array(rotations[nid], dtype=float)
+            for en in ens:
+                if en in out_ref:
+                    continue
+                offset = np.array(coords[en], dtype=float) - original[nid]
+                predicted = translation + np.cross(theta, offset)
+                out_map[en] = [list(map(float, predicted))]
+                out_ref[en] = merged[en]
+        else:
+            avg_ref = np.mean([[number(t) for t in merged[e]] for e in ens], axis=0)
+            out_map[nid] = mapped[nid]
+            out_ref[nid] = ["%.5E" % float(x) for x in avg_ref]
+        for b in selected:
+            b.setdefault("expanded_average_nodes", [])
+            if nid not in b["expanded_average_nodes"]:
+                b["expanded_average_nodes"].append(nid)
+    return out_map, out_ref
+
+
 def compare(deck, out, manifest, refs):
     blocks, eigen, frd = [], [], []
     if refs.get("dat"):
@@ -686,17 +782,46 @@ def compare(deck, out, manifest, refs):
 
         if not pairs and not (analysis in ("dynamic", "modal dynamic") and info.get("history")) and analysis != "steady state dynamics":
             vtkfield = "temperature" if field == "NT" else "displacement"
-            samples = read_vtu_pvd(out, info["output_base"], vtkfield)
             from inp_parser import parse_inp
             _model = parse_inp(str(deck))
-            _elements = [el.nodes for el in _model.elements.values()]
-            mapped = mapper.map(samples, _elements)
+            structural_csv = Path(out) / (info["output_base"] + "_nodal.csv")
+            if field == "U" and structural_csv.is_file():
+                # F10 grava cascas e vigas em CSV nodal, identificado pelo numero do no.
+                mapped = {}
+                with open(structural_csv, newline="") as fcsv:
+                    for row_s in csv.DictReader(fcsv):
+                        mapped[int(row_s["node_id"])] = [[float(row_s[k]) for k in ("ux", "uy", "uz")]]
+            else:
+                samples = read_vtu_pvd(out, info["output_base"], vtkfield)
+                _elements = [el.nodes for el in _model.elements.values()]
+                mapped = mapper.map(samples, _elements)
             for _nid, _val in (info.get("aux_displacements") or {}).items():
                 if field == "U":
                     mapped[int(_nid)] = [list(_val)]
             merged = {}
+            local_nodes = set()
             for b in final_blocks(selected):
                 merged.update(b["values"])
+                local_nodes.update(b.get("local_nodes", []))
+            if field == "U" and local_nodes:
+                import numpy as np
+                from fc_constraints import transform_node_map, transform_axes
+                tnodes = transform_node_map(_model)
+                mapped = dict(mapped)
+                for nid in local_nodes:
+                    if nid in mapped:
+                        if nid not in tnodes:
+                            raise ValueError("referencia local sem *TRANSFORM no no %d" % nid)
+                        axes = transform_axes(tnodes[nid], nodes[nid])
+                        mapped[nid] = [list(axes.T @ np.asarray(v, dtype=float)) for v in mapped[nid]]
+            if field == "U" and selected[0]["source"].endswith((".frd", ".frd.ref")):
+                rotations = None
+                if structural_csv.is_file():
+                    with open(structural_csv, newline="") as fcsv:
+                        rotations = {int(row["node_id"]): [float(row[k]) for k in ("rx", "ry", "rz")]
+                                     for row in csv.DictReader(fcsv)}
+                mapped, merged = expand_beam_reference(
+                    refs.get("frd"), _model, mapped, merged, selected, rotations)
             pairs, ambiguous = collect_pairs(mapped, merged, fac)
 
         if not pairs:
@@ -704,6 +829,9 @@ def compare(deck, out, manifest, refs):
             continue
         ev = evaluate(pairs, tol)
         notes = []
+        expanded = list(dict.fromkeys(n for b in selected for n in b.get("expanded_average_nodes", [])))
+        if expanded:
+            notes.append("cinematica da viga comparada com as secoes expandidas do CCX em %d no(s)" % len(expanded))
         if unmatched_times:
             ev["ok"] = False
             notes.append("%d instante(s) do CCX sem correspondente" % len(unmatched_times))
@@ -786,17 +914,14 @@ class Runner:
     def references(self, deck, d):
         refs = {}
         for ext in ("dat", "frd"):
-            for suffix in ("." + ext + ".ref", "." + ext):
-                p = deck.with_name(deck.stem + suffix)
+            candidates = [deck.with_name(deck.stem + "." + ext + ".ref")]
+            if self.a.reference_dir:
+                candidates.append(Path(self.a.reference_dir) / (deck.stem + "." + ext + ".ref"))
+            candidates.append(deck.with_name(deck.stem + "." + ext))
+            for p in candidates:
                 if p.is_file():
                     refs[ext] = str(p)
                     break
-            if ext not in refs and self.a.reference_dir:
-                for suffix in ("." + ext + ".ref",):
-                    p = Path(self.a.reference_dir) / (deck.stem + suffix)
-                    if p.is_file():
-                        refs[ext] = str(p)
-                        break
         return refs
 
     def run_ccx(self, deck, d, supplement=False):
@@ -909,6 +1034,13 @@ class Runner:
                         p.unlink()
         with LOCK:
             print("%s %s exit=%s %ss" % (ident, deck.name, rec.get("exit"), rec.get("time")), flush=True)
+        try:
+            refpaths = self.references(deck, d)
+            rec["_refs_paths"] = refpaths
+            dat_report(rec)
+        except Exception as exc:
+            rec["dat_ref_status"] = "erro ao ler referencia: %s" % exc
+        rec.pop("_refs_paths", None)
         return rec
 
     def classify_success(self, rec, deck, inp, d, out, manifest, status):
@@ -966,6 +1098,44 @@ class Runner:
         rec.update({"class": "APROVADO", "reason": reason})
 
 
+def dat_report(rec):
+    """Erro e descricao da comparacao especificamente com o .dat.ref oficial."""
+    refs = rec.get("_refs_paths")
+    comps = rec.get("comparisons") or []
+    dat = [c for c in comps if str(c.get("source", "")).endswith(".dat.ref")]
+    other = [c for c in comps if not str(c.get("source", "")).endswith(".dat.ref")]
+    errors = [c["error"] for c in dat if c.get("error") is not None]
+    rec["error_dat_ref"] = max(errors) if errors else None
+    if rec.get("exit") != 0:
+        rec["dat_ref_status"] = "nao comparado (exit %s)" % rec.get("exit")
+        return
+    source = Path(rec["source"])
+    path = source.with_name(source.stem + ".dat.ref")
+    if not path.is_file() and refs and refs.get("dat"):
+        path = Path(refs["dat"])
+    if not path.is_file():
+        status = ".dat.ref ausente"
+    elif path.stat().st_size == 0 or not read_text(path).strip():
+        status = ".dat.ref vazio"
+    elif not dat:
+        headers = []
+        for line in read_text(path).splitlines():
+            low = line.strip().lower()
+            for prefix, label in (("forces (", "RF"), ("stresses (", "S"), ("strains (", "E"),
+                                  ("displacements (", "U"), ("temperatures for set", "NT")):
+                if low.startswith(prefix) and label not in headers:
+                    headers.append(label)
+        status = ".dat.ref sem valores comparaveis"
+        if headers:
+            status += " (contem %s)" % ", ".join(headers)
+    else:
+        status = "comparado com %s" % dat[0]["source"]
+    if other:
+        status += "; outra referencia: " + ", ".join(dict.fromkeys(
+            ("CCX executado: " if not str(c.get("source", "")).endswith(".ref") else "") + str(c.get("source")) for c in other))
+    rec["dat_ref_status"] = status
+
+
 def example_jobs(repo):
     jobs = []
     cat = repo / "docs" / "CATALOGO_EXEMPLOS_CARTAS.csv"
@@ -1002,13 +1172,16 @@ def write_results(work, results):
         json.dumps({"counts": counts, "results": results}, indent=2, ensure_ascii=False))
     with open(work / "classification.csv", "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["id", "deck", "elementos", "cartas", "exit", "tempo_s", "classe", "motivo", "erro_relativo"])
+        w.writerow(["id", "deck", "elementos", "cartas", "exit", "tempo_s", "classe", "motivo", "erro_relativo",
+                    "erro_dat_ref", "comparacao_dat_ref"])
         for r in results:
             main = [c for c in r.get("cards", []) if c not in COMMON_CARDS]
             w.writerow([
                 r["id"], r["deck"], " ".join(r.get("elements", [])),
                 " ".join("*" + c for c in main), r.get("exit"), r.get("time"),
                 r.get("class"), r.get("reason"), "" if r.get("error") is None else "%.8g" % r["error"],
+                "" if r.get("error_dat_ref") is None else "%.8g" % r["error_dat_ref"],
+                r.get("dat_ref_status", ""),
             ])
     return counts
 

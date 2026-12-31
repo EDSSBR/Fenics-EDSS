@@ -656,8 +656,8 @@ def test_shell_normal_defines_top_bottom_and_pressure(tmp_path):
             deck += "*NORMAL\n" + "".join(f"1,{n},0,0,{nz}\n" for n in range(1, 5))
         deck += "*STEP\n*STATIC\n*DLOAD\nEALL,P,0.001\n*END STEP\n"
         if name == "opposite":
-            # Limitação atual: *NORMAL oposto à conectividade do S4 não é calculável.
-            with pytest.raises(ValueError, match="Jacobiano não positivo"):
+            # *NORMAL oposto à conectividade: recusa D1 antes do solve; o CCX 2.23 também rejeita.
+            with pytest.raises(ValueError, match=r"L\d+: \*NORMAL"):
                 _write_and_run(tmp_path, name, deck)
             continue
         (out, _), out_dir = _write_and_run(tmp_path, name, deck)

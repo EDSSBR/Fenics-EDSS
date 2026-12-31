@@ -38,7 +38,7 @@ O CalculiX 2.23 expande internamente cascas (`S3/S4/S6/S8/S8R`) e vigas (`B31/B3
 - `*NORMAL` aceita `elemento, nó, nx, ny, nz` ou `nó, nx, ny, nz`. A definição por elemento e nó tem prioridade sobre a definição por nó. Os vetores normalizados disponíveis nos nós do elemento são combinados pela média e normalizados. Se esse vetor aponta para o mesmo lado da normal da conectividade, ele passa a ser `e3`.
 - A **face superior (`S_top`, `von_Mises_top`)** fica em `+t/2` no sentido de `e3`; a **face inferior (`S_bot`, `von_Mises_bot`)** fica em `-t/2`; a superfície média (`S_mid`) fica em zero. O `OFFSET` da seção é zero.
 - Em `*DLOAD`, pressão positiva `P` ou `P1` atua no sentido `+e3`; `P2` positiva atua no sentido `-e3`.
-- Para obter a normal `-z`, o teste usa `*NORMAL` `(0,0,-1)` junto com a conectividade invertida `1, 4, 3, 2`. **Limitação conhecida:** no S4, informar em `*NORMAL` um vetor oposto à normal da conectividade faz o cálculo terminar com `ValueError: Elemento S4 com Jacobiano não positivo` (exit 3). Use `*NORMAL` no mesmo sentido da conectividade.
+- Para obter a normal `-z`, o teste usa `*NORMAL` `(0,0,-1)` junto com a conectividade invertida `1, 4, 3, 2`. Desde a F11a, na casca, informar em `*NORMAL` um vetor oposto ou perpendicular à normal da conectividade é recusado antes do solve (exit 2), citando a linha e `*NORMAL`; o CCX 2.23 também rejeita esse caso. Use `*NORMAL` no mesmo sentido da conectividade.
 - Teste: `tests/test_phase10_shells_beams.py::test_shell_normal_defines_top_bottom_and_pressure`. Um S4 em balanço sob pressão positiva desloca-se no sentido da normal, comprime a face superior e traciona a inferior.
 
 ### 1.2 Diferenças conhecidas em relação ao CalculiX
@@ -149,4 +149,4 @@ Conflitos em `src/inp_capabilities.py`, `src/inp_parser.py` e `docs/PLANO_AGILE_
 - Incluir `S_mid` no CSV de cascas (atualmente disponível no VTU).
 - Gravar tensões nos pontos da seção de viga (equivalente a `*EL PRINT, S`).
 - Implementar `*TIE` e `*CONTACT PAIR` para cascas e vigas; por enquanto, essas combinações são recusadas.
-- Permitir `*NORMAL` oposto à conectividade da casca ou recusá-lo antes do solve com exit 2.
+- Resolvido na F11a: `*NORMAL` oposto à conectividade da casca é recusado antes do solve com exit 2.

@@ -456,7 +456,7 @@ def run_structural_frequency_step(model, step, output_base: str, debug: int = 0)
     mask[fixed] = False
     free = np.nonzero(mask)[0]
 
-    n_modes = int(getattr(step, "freq_n_modes", 5) or 5)
+    n_modes = int(getattr(step, "frequency_n_modes", None) or 5)
     k_req = min(n_modes, max(1, len(free) - 2))
     K_ff = 0.5 * (K[free, :][:, free] + K[free, :][:, free].T).tocsc()
     M_ff = 0.5 * (M[free, :][:, free] + M[free, :][:, free].T).tocsc()

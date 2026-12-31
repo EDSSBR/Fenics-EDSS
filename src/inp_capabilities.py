@@ -239,6 +239,27 @@ def _has_param(header: str, name: str) -> bool:
     return any(p.split("=", 1)[0].strip().upper() == name for p in keyword_params(header))
 
 
+def _locate_structural_refusal(model, err: str) -> str:
+    """Localiza recusas da F10 que nao citam uma carta reconhecida."""
+    rec = getattr(model, "fc_record", None)
+    kws = list(rec.keywords) if rec else []
+    candidates = []
+    low = err.lower()
+    if "hiper" in low or "hyperelastic" in low:
+        candidates.append("HYPERELASTIC")
+    if "*elastic" in low:
+        candidates.append("ELASTIC")
+    if "mistura" in low or "elementos" in low:
+        candidates.append("ELEMENT")
+    candidates += ["SHELL SECTION", "BEAM SECTION", "ELEMENT"]
+    for card in candidates:
+        for ln, h in kws:
+            if normalize_keyword(h) == card:
+                return "L{0}: *{1}, parametro definicao do modelo estrutural: {2} [origem: L{0}: {3}]".format(
+                    ln, card, err, h.strip())
+    return err
+
+
 def _locate_refusal(model, err: str) -> str:
     """Completa mensagens de recusa sem numero de linha com a carta de origem."""
     import re
@@ -476,7 +497,7 @@ def validate_capabilities(model) -> None:
                 errors.append("L{0}: *ELASTIC, TYPE={1} do material {2} dependente de temperatura com campo de temperatura "
                               "(*TEMPERATURE/*INITIAL CONDITIONS) nao implementado (Fase 6).".format(
                                   mat.elastic_line, getattr(mat, "elastic_type", ""), mat.name))
-            else:
+            elif not _deck_has_temperature_field(model):
                 model.phase4_warnings = getattr(model, "phase4_warnings", [])
                 w = ("AVISO: *ELASTIC do material {0} (L{1}) dependente de temperatura, sem *TEMPERATURE/"
                      "*INITIAL CONDITIONS; como o CCX 2.23, usando as constantes da primeira temperatura "
@@ -1252,10 +1273,122 @@ def validate_capabilities(model) -> None:
             errors.append("Modelo com elementos de viga ({0}) sem carta *BEAM SECTION.".format(types))
         for n, (step, is_nl) in enumerate(zip(model.steps, nl), start=1):
             if is_nl:
-                errors.append("Passo {0}: NLGEOM em cascas/vigas nao implementado na Fase 10 (apenas analise linear).".format(n))
+                nl_line = next((ln for ln, h in rec.keywords
+                                if normalize_keyword(h) == "STEP" and ln == step.line), step.line)
+                errors.append("L{0}: *STEP, parametro NLGEOM: Passo {1}: NLGEOM em cascas/vigas nao implementado na Fase 10 (apenas analise linear).".format(
+                    nl_line, n))
             if step.analysis_type not in ("static", "frequency", "buckle"):
-                errors.append("Passo {0}: procedimento '{1}' em cascas/vigas nao implementado na Fase 10 (use STATIC, FREQUENCY ou BUCKLE).".format(
-                    n, step.analysis_type))
+                errors.append("L{0}: *STEP, parametro procedimento: Passo {1}: procedimento '{2}' em cascas/vigas nao implementado na Fase 10 (use STATIC, FREQUENCY ou BUCKLE).".format(
+                    step.line, n, step.analysis_type))
+            if step.analysis_type == "frequency" and (
+                    getattr(step, "frequency_f_min", None) is not None
+                    or getattr(step, "frequency_f_max", None) is not None):
+                errors.append("L{0}: *FREQUENCY, parametro faixa de frequencias (f_min/f_max): nao implementado em cascas/vigas nativas.".format(
+                    step.frequency_line or step.line))
+
+        if is_shell_model and getattr(model, "normals", None):
+            import numpy as _np
+            by_en, by_n = {}, {}
+            for nn in model.normals:
+                v = _np.array([nn.nx, nn.ny, nn.nz], dtype=float)
+                nv = float(_np.linalg.norm(v))
+                if nv > 1e-14:
+                    if nn.elem_id is not None:
+                        by_en[(int(nn.elem_id), int(nn.node_id))] = (v / nv, nn.line)
+                    else:
+                        by_n[int(nn.node_id)] = (v / nv, nn.line)
+            for eid, el in model.elements.items():
+                et = el.type.upper()
+                if et not in SHELL_ELEMENTS:
+                    continue
+                ids = [int(x) for x in el.nodes]
+                supplied = [by_en.get((int(eid), nid), by_n.get(nid)) for nid in ids]
+                supplied = [x for x in supplied if x is not None]
+                if not supplied or any(nid not in model.nodes for nid in ids):
+                    continue
+                avg = _np.mean([x[0] for x in supplied], axis=0)
+                xyz = [_np.array([model.nodes[nid].x, model.nodes[nid].y, model.nodes[nid].z], dtype=float)
+                       for nid in ids]
+                if et in ("S4", "S4R", "S8", "S8R"):
+                    geom = _np.cross(xyz[2] - xyz[0], xyz[3] - xyz[1])
+                else:
+                    geom = _np.cross(xyz[1] - xyz[0], xyz[2] - xyz[0])
+                if float(_np.linalg.norm(geom)) == 0.0:
+                    continue
+                if float(_np.dot(geom, avg)) <= 0.0:
+                    lines_n = sorted({int(x[1]) for x in supplied})
+                    errors.append(
+                        "L{0}: *NORMAL, parametro (nx, ny, nz): normal oposta ou perpendicular a normal da conectividade "
+                        "do elemento {1} ({2}) nao implementada no Fenics-EDSS; o CCX 2.23 tambem nao calcula este caso "
+                        "(Jacobiano nao positivo). Inverta a ordem dos nos em *ELEMENT ou corrija *NORMAL.".format(
+                            lines_n[0], eid, et))
+
+        if is_beam_model:
+            import numpy as _np
+            from inp_parser import effective_steps as _effective_steps
+            reported_beam = set()
+            for n_step, eff in enumerate(_effective_steps(model), start=1):
+                for cl in eff.loads:
+                    if float(cl.value) == 0.0:
+                        continue
+                    nid = int(cl.node)
+                    incident = [(int(eid), el) for eid, el in model.elements.items()
+                                if nid in [int(x) for x in el.nodes] and el.type.upper() in BEAM_ELEMENTS]
+                    if not incident:
+                        continue
+                    kind = None
+                    details = ""
+                    if int(cl.dof) in (4, 5, 6):
+                        moment = _np.zeros(3)
+                        moment[int(cl.dof) - 4] = float(cl.value)
+                        # Torcao pura: momento paralelo ao eixo de todas as vigas incidentes.
+                        for eid, el in incident:
+                            a = model.nodes[int(el.nodes[0])]
+                            b = model.nodes[int(el.nodes[-1])]
+                            axis = _np.array([b.x-a.x, b.y-a.y, b.z-a.z], dtype=float)
+                            la = float(_np.linalg.norm(axis))
+                            if la == 0.0:
+                                continue
+                            axis /= la
+                            transverse = moment - float(moment @ axis) * axis
+                            if float(_np.linalg.norm(transverse)) > 1e-12 * float(_np.linalg.norm(moment)):
+                                kind = "momento de flexao concentrado"
+                                details = ("a viga nativa difere em mais de 5% (D9) da viga expandida do CCX "
+                                           "neste tipo de carga (rot1, rot2)")
+                                break
+                    # Um unico elemento B31: caso zerocoeff, diferenca de 33% contra o CCX.
+                    if kind is None and int(cl.dof) in (1, 2, 3):
+                        if len(model.elements) == 1 and incident[0][1].type.upper() == "B31":
+                            eid, el = incident[0]
+                            a = model.nodes[int(el.nodes[0])]
+                            b = model.nodes[int(el.nodes[-1])]
+                            axis = _np.array([b.x-a.x, b.y-a.y, b.z-a.z], dtype=float)
+                            force = _np.zeros(3)
+                            force[int(cl.dof)-1] = float(cl.value)
+                            la = float(_np.linalg.norm(axis))
+                            if la > 0:
+                                axis /= la
+                                transverse = force - float(force @ axis)*axis
+                                if float(_np.linalg.norm(transverse)) > 1e-12 * float(_np.linalg.norm(force)):
+                                    kind = "forca transversal em viga B31 de um unico elemento"
+                                    details = ("a viga nativa difere em mais de 5% (D9) da viga expandida do CCX "
+                                               "(zerocoeff); refine a malha ou use B32")
+                    if kind:
+                        key_r = (nid, int(cl.dof), kind)
+                        if key_r in reported_beam:
+                            continue
+                        reported_beam.add(key_r)
+                        lines_c = [l for l, h in rec.keywords if normalize_keyword(h) == "CLOAD"]
+                        if 1 <= n_step <= len(model.steps):
+                            st_line = model.steps[n_step-1].line
+                            before = [l for l in lines_c if l >= st_line and (
+                                n_step == len(model.steps) or l < model.steps[n_step].line)]
+                            # Carga herdada de um passo anterior.
+                            if not before:
+                                before = [l for l in lines_c if l <= st_line or l < model.steps[n_step-1].line]
+                            ln = before[0] if before else (lines_c[0] if lines_c else st_line)
+                        errors.append("L{0}: *CLOAD, parametro DOF={1} no no {2}: {3} nao aceito em vigas nativas: {4}.".format(
+                            ln or model.steps[0].line, int(cl.dof), nid, kind, details))
         # Integracao com F6/F8: nao ignorar silenciosamente efeitos ainda nao implementados em cascas/vigas.
         for ln_s, header_s in rec.keywords:
             key_s = normalize_keyword(header_s)
@@ -1330,9 +1463,14 @@ def validate_capabilities(model) -> None:
                                 needed, period, dt))
 
     # Recusas D1 devem citar a linha e a carta de origem.
+    import re
     enriched = []
     for err in errors:
-        enriched.append(_locate_refusal(model, err))
+        located = _locate_refusal(model, err)
+        if located == err and not re.search(r"\bL\d+\b", err) and any(
+                t in STRUCTURAL_ELEMENTS for t in {el.type.upper() for el in model.elements.values()}):
+            located = _locate_structural_refusal(model, err)
+        enriched.append(located)
     errors[:] = enriched
 
     if errors:

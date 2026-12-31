@@ -395,9 +395,6 @@ def run_linear_static_step(model, step, output_base: str, debug: int = 0, profil
             "singularidade nao conta como sucesso."
         )
 
-    A = assemble_matrix(ctx.a_form, bcs=bcs)
-    A.assemble()
-    log_fc_stage("assemble_A", t0, stages)
     b = assemble_vector(ctx.L_compiled)
     log_fc_stage("assemble_b", t0, stages)
 
@@ -428,6 +425,10 @@ def run_linear_static_step(model, step, output_base: str, debug: int = 0, profil
     # Fase 6: deformacao termica (*TEMPERATURE + *EXPANSION): f_th = int sigma(eps_th) : eps(v) dx
     from fc_thermal import prepare_static_thermal
     prepare_static_thermal(ctx, model, step)
+    # A rigidez deve usar E e nu atualizados pela temperatura (beamt4).
+    A = assemble_matrix(ctx.a_form, bcs=bcs)
+    A.assemble()
+    log_fc_stage("assemble_A", t0, stages)
     if ctx.thermal is not None and ctx.thermal.get("sigma_th") is not None:
         b_th = assemble_vector(fem.form(
             ufl.inner(ctx.thermal["sigma_th"], ctx.epsilon(ctx.v)) * ctx.dx))

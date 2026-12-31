@@ -306,6 +306,7 @@ def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-1
         u.x.scatter_forward()
         f = _load_vector_at_time(ctx, model, step, t_target, period, amps_up, f0, f1)
         fnorm = float(np.max(np.abs(f))) if f.size else 0.0
+        initial_scale = [0.0]
         for it in range(NEWTON_MAX_IT + 1):
             rv = assemble_vector(nf.res_form)
             rint = vec_as_array(rv)
@@ -316,14 +317,34 @@ def run_nlgeom_step(model, step, output_base, ctx, state, solver="lu", rtol=1e-1
             r[bc_dofs] = 0.0
             scale = max(fnorm, float(np.max(np.abs(rint))), 1e-300)
             rmax = float(np.max(np.abs(r)))
+            if it == 0:
+                initial_scale[0] = scale
             if debug:
                 print("  Newton it={0} |R|max={1:.3e} escala={2:.3e}".format(it, rmax, scale), flush=True)
             if rmax <= NEWTON_RTOL * scale:
                 return True, it, None, rint
-            if it == NEWTON_MAX_IT:
-                return False, it, "Newton nao convergiu em {0} iteracoes (|R|max={1:.3e})".format(it, rmax), None
             A = assemble_matrix(nf.jac_form, bcs=bcs)
             A.assemble()
+            # Rotacao de corpo rigido: r e forcas internas tendem a zero juntos.
+            # Limite pelo arredondamento de ponto flutuante da forca, sem mudar
+            # o criterio relativo quando ele ja e satisfeito.
+            if it > 0 and rmax <= NEWTON_RTOL * max(initial_scale[0], fnorm):
+                from scipy import sparse
+                ai, aj, av = A.getValuesCSR()
+                AM = sparse.csr_matrix((np.abs(av), aj, ai), shape=A.getSize())
+                coords_d = np.asarray(V.tabulate_dof_coordinates())
+                bs_d = int(V.dofmap.index_map_bs)
+                ua = np.asarray(u.x.array)
+                n_d = len(ua) // bs_d
+                magnitude = np.abs(ua[:n_d * bs_d]).reshape(n_d, bs_d) + np.abs(coords_d[:n_d, :bs_d])
+                bound = AM @ (magnitude.ravel() * np.finfo(float).eps)
+                roundoff = float(np.max(bound)) if bound.size else 0.0
+                if np.isfinite(roundoff) and rmax <= roundoff:
+                    A.destroy()
+                    return True, it, None, rint
+            if it == NEWTON_MAX_IT:
+                A.destroy()
+                return False, it, "Newton nao convergiu em {0} iteracoes (|R|max={1:.3e})".format(it, rmax), None
             b = A.createVecLeft()
             b.array[:] = -r
             du.x.array[:] = 0.0
