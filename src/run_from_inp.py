@@ -455,6 +455,12 @@ def run_linear_static_step(model, step, output_base: str, debug: int = 0, profil
         constrained_rows=constrained_rows, applied=applied, loads=global_cloads(model, step.loads), ctx=ctx,
     )
     fields["solver_info"] = solver_info
+    # Fase 11d: CENT, EVOL, ENER, ELSE, THE pedidos em *EL PRINT/*EL FILE (so quando pedidos).
+    from fc_output_extra import requested_extra, write_extra_outputs
+    if ctx is not None and requested_extra(model, getattr(ctx, "output_step_index", None)):
+        xpath, xdone = write_extra_outputs(ctx, uh, model, step, output_base)
+        fields["honored"] = list(fields.get("honored") or []) + [f for f in xdone if f not in (fields.get("honored") or [])]
+        fields.setdefault("artifacts", []).append({"path": xpath, "field": ",".join(xdone), "location": "dat-equivalente"})
     extra = fields
     log_fc_stage("fc_fields_rf", t0, stages)
     _check_fc_force_balance(extra)

@@ -205,3 +205,7 @@ As duas diferenças contra a solução analítica estão dentro dos 5% da D9. Os
 No 0009, o apoio `ApoioB` restringe uy e uz (`2, 3`), assim como `ApoioA`, impedindo a rotação de corpo rígido em torno do eixo z. A diferença nodal máxima entre os dois solvers em ux, uy e uz é de 5,0e-08 mm.
 
 Os PNGs de condições de contorno foram refeitos pelo Luiz para corrigir a direção das setas de pressão negativa em 0002, 0009, 0010, 0014, 0015, 0044, 0048, 0053, 0055, 0062, 0066, 0070 e 0085.
+
+## Fase 11d (30/12/2026)
+
+Última fase do plano: saídas completas e `*RESTART`. CENT, EVOL e THE implementados em estática linear de sólidos 3D; as demais variáveis e cartas de saída não suportadas continuam recusadas com exit 2 antes do solve, citando linha, carta e parâmetro. `*RESTART` recusado com D1 (motivo em docs/Fases/FASE_11d_saidas_restart.md). Pacote oficial: 82 APROVADO, 556 RECUSADO, 0 FALHA, 0 ACEITO SILENCIOSO. Memorial em `docs/Fases/FASE_11d_saidas_restart.md`.

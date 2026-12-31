@@ -147,13 +147,13 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
 | `*NODE FILE` | parcial (`GLOBAL=YES` aceito; `GLOBAL=NO` recusado) | existente | 0001 - Beam_2elem |
-| `*EL FILE` | parcial | 11 | 0082 - EL_FILE_patch_c3d8i |
+| `*EL FILE` | parcial; F11d: EVOL e THE implementados em estática linear de sólidos 3D | 11 | 0082 - EL_FILE_patch_c3d8i |
 | `*NODE PRINT` | parcial (`GLOBAL=YES` aceito; `GLOBAL=NO` recusado) | 0011 | 0011 - DENSITY_achtelg |
-| `*EL PRINT` | parcial | 0011 | 0011 - DENSITY_achtelg |
+| `*EL PRINT` | parcial; F11d: CENT e EVOL implementados em estática linear de sólidos 3D; ENER/ELSE recusados | 0011 | 0011 - DENSITY_achtelg |
 | `*OUTPUT` | parcial | 11 | 0084 - OUTPUT_beam_sens_ps13 |
 | `*NODE OUTPUT` | parcial (via *OUTPUT) | 11 | — (sem deck na suíte) |
 | `*ELEMENT OUTPUT` | parcial (via *OUTPUT) | 11 | — (sem deck na suíte) |
-| `*SECTION PRINT` | recusada | 11 | 0083 - SECTION_PRINT_capacitor |
+| `*SECTION PRINT` | recusada (F11d) | 11 | 0083 - SECTION_PRINT_capacitor |
 | `*CONTACT FILE` | recusada | 9 | 0063 - CHANGE_SURFACE_BEHAVIOR_changesurfbeh |
 | `*CONTACT OUTPUT` | recusada | 9 | — (sem deck na suíte) |
 | `*CONTACT PRINT` | recusada | 9 | 0065 - CONTACT_PRINT_contactenergy |
@@ -166,7 +166,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*PHYSICAL CONSTANTS` | lida (F6); só entra com `*RADIATE`, que segue recusado | 0 / 6 | 0039 - RADIATE_oneel8ra |
 | `*CONTROLS` | recusada | 8 | 0049 - CONTROLS_GAP_CONDUCTANCE_contact7 |
 | `*TIME POINTS` | recusada | 8 | 0050 - TIME_POINTS_beamnlptp |
-| `*RESTART` | recusada | 11 | 0085 - RESTART_beamwrite |
+| `*RESTART` | recusada (F11d: READ depende do binário .rin do CCX; ver docs/Fases/FASE_11d_saidas_restart.md) | 11 | 0085 - RESTART_beamwrite |
 | `*MODEL CHANGE` | recusada | 9 | 0059 - CLEARANCE_contact14 |
 | `*SUBSTRUCTURE GENERATE` | recusada | 11 | 0086 - SUBSTRUCTURE_substructure |
 | `*SUBSTRUCTURE MATRIX OUTPUT` | recusada | 11 | 0086 - SUBSTRUCTURE_substructure |
@@ -220,3 +220,6 @@ Classificação da suíte oficial do CCX 2.23 em docs/Fases/FASE_11a_suite_ofici
 
 Atualização sobre a F10 (dev 1cbf031): correções de *ELASTIC dependente de temperatura (a rigidez usa E e ν da temperatura), *EQUATION com *TRANSFORM, Newton em rotação de corpo rígido e número de modos em cascas/vigas nativas. Zero falhas e zero aceites silenciosos na suíte oficial.
 
+## Fase 11d (30/12/2026)
+
+Saídas CENT, EVOL e THE implementadas em estática linear de sólidos 3D; ENER/ELSE, NOE em sólidos, ERR, *SECTION PRINT, *CONTACT PRINT/FILE e *RESTART seguem recusados com D1. Pacote oficial: 82 APROVADO, 556 RECUSADO, 0 FALHA, 0 ACEITO SILENCIOSO. Ver docs/Fases/FASE_11d_saidas_restart.md.

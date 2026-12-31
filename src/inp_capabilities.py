@@ -134,6 +134,34 @@ IMPLEMENTED_OUTPUT_FIELDS = {
     "dynamic": {"U", "V", "S", "E", "RF", "PRINCIPAL", "VON_MISES", "ENER"},
 }
 
+# Fase 11d: saidas extras implementadas so na estatica linear de solidos 3D.
+F11D_EXTRA_FIELDS = {"CENT", "EVOL", "THE"}
+F11D_SOLID_3D = {"C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R"}
+
+
+def f11d_extra_unsupported_reason(model, fld, kind):
+    """None se o campo extra e gravado; senao o motivo da recusa (D1)."""
+    if fld == "CENT" and kind != "el_print":
+        return "CENT so existe no *EL PRINT do CCX 2.23"
+    if fld == "THE" and kind != "el_file":
+        return "THE so e aceito no *EL FILE"
+    types = {el.type.upper() for el in model.elements.values()}
+    if not types or not types <= F11D_SOLID_3D:
+        return "implementado apenas para solidos 3D ({0})".format(", ".join(sorted(F11D_SOLID_3D)))
+    flags = nlgeom_by_step(model)
+    if any(flags):
+        return "implementado apenas em estatica linear sem NLGEOM"
+    if any(getattr(m, "has_plastic", False) for m in model.materials.values()):
+        return "nao implementado com *PLASTIC"
+    if getattr(model, "contact_pairs", None):
+        return "nao implementado com contato"
+    if any(getattr(st, "analysis_type", "static") not in ("static", None) for st in model.steps):
+        return "implementado apenas em estatica"
+    if len(model.steps) > 1 and fld in ("ENER", "ELSE"):
+        return "ENER/ELSE em varios passos exige a energia acumulada incremento a incremento, nao implementado"
+    return None
+
+
 # Cartoes conhecidos do CalculiX que ainda nao estao implementados (inclui CFD e
 # eletromagnetismo, recusados pela D3).
 NOT_IMPLEMENTED_KEYWORDS = {
@@ -910,6 +938,13 @@ def validate_capabilities(model) -> None:
                 if fld == "NOE" and _pt and _pt <= PLANE_ELEMENTS:
                     # NOE: tensoes extrapoladas aos nos no .dat/.frd do CCX; nao altera a solucao.
                     # O Fenics-EDSS grava S medio por elemento no VTU.
+                    continue
+                if fld in F11D_EXTRA_FIELDS and akind == "static":
+                    why = f11d_extra_unsupported_reason(model, fld, req.kind)
+                    if why is None:
+                        continue
+                    errors.append("L{0}: campo de saida '{1}' em *{2} nao implementado: {3}.".format(
+                        req.line, fld, cname, why))
                     continue
                 if fld not in allowed_fields:
                     errors.append(
