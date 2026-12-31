@@ -603,7 +603,10 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
             run_structural_frequency_step,
             run_structural_static_step,
         )
-        if is_structural_model(model):
+        from fc_plane2d import is_plane_model, run_plane_static_step
+        if is_plane_model(model):
+            result, extra = run_plane_static_step(model, step, output_base, debug=debug)
+        elif is_structural_model(model):
             if step.analysis_type == "frequency":
                 result, extra = run_structural_frequency_step(model, step, output_base, debug=debug)
             elif step.analysis_type == "buckle":

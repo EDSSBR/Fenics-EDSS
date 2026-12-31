@@ -430,6 +430,11 @@ class INPModel:
     elements: Dict[int, Element] = field(default_factory=dict)
     materials: Dict[str, Material] = field(default_factory=dict)
     solid_sections: Dict[str, str] = field(default_factory=dict)
+    # Fase 11b: espessura, OFFSET e NODAL THICKNESS de *SOLID SECTION (elementos planos)
+    solid_section_thickness: Dict[str, float] = field(default_factory=dict)
+    solid_section_thickness_line: Dict[str, int] = field(default_factory=dict)
+    solid_section_offset: Dict[str, Tuple[str, int]] = field(default_factory=dict)
+    solid_section_nodal_thickness: Dict[str, int] = field(default_factory=dict)
     elsets: Dict[str, List[int]] = field(default_factory=dict)
     nsets: Dict[str, List[int]] = field(default_factory=dict)
     boundary: List[BoundaryCondition] = field(default_factory=list)
@@ -578,6 +583,8 @@ NODES_PER_ELEMENT = {
     "C3D10": 10, "C3D10T": 10, "C3D15": 15, "C3D20": 20, "C3D20R": 20,
     "S3": 3, "S4": 4, "S4R": 4, "S6": 6, "S8": 8, "S8R": 8,
     "B31": 2, "B32": 3, "B32R": 3,
+    "CPS3": 3, "CPE3": 3, "CPS4": 4, "CPE4": 4, "CPS4R": 4, "CPE4R": 4,
+    "CPS6": 6, "CPE6": 6, "CPS8": 8, "CPE8": 8, "CPS8R": 8, "CPE8R": 8,
 }
 
 
@@ -717,18 +724,20 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
             while i < len(lines) and not _is_keyword_line(lines[i]):
                 parts = [p.strip() for p in lines[i].split(",")]
                 _node_text = lines[i].strip()
-                if _node_text and not _node_text.startswith("**") and not profile_fc:
-                    if len(parts) < 4 or not parts[0] or any(not p for p in parts[1:4]):
-                        # No CalculiX, coordenadas omitidas valem zero. Ate implementar essa leitura,
-                        # a linha e recusada: antes era descartada sem aviso.
-                        raise FCProfileError(
-                            "L{0}: *NODE com campo de coordenada omitido ({1}); parametro: coordenadas x, y, z. "
-                            "Informe as tres coordenadas no FenicsEDSS.".format(i + 1, _node_text))
-                if len(parts) >= 4 and not lines[i].strip().startswith("**"):
+                if _node_text and not _node_text.startswith("**"):
+                    # Fase 11b: no CalculiX, coordenadas omitidas valem zero (inclusive a linha so com o id).
+                    if not parts[0]:
+                        raise FCProfileError("L{0}: *NODE sem numero do no ({1}).".format(i + 1, _node_text))
                     nid = int(parts[0])
-                    model.nodes[nid] = Node(nid, float(parts[1]), float(parts[2]), float(parts[3]))
+                    xyz = []
+                    for p_ in (parts[1:4] + ["", "", ""])[:3]:
+                        xyz.append(float(p_) if p_ else 0.0)
+                    model.nodes[nid] = Node(nid, xyz[0], xyz[1], xyz[2])
                     if nset_name:
                         model.nsets.setdefault(nset_name, []).append(nid)
+                elif False:
+                    nid = int(parts[0])
+                    model.nodes[nid] = Node(nid, float(parts[1]), float(parts[2]), float(parts[3]))
                 i += 1
             continue
 
@@ -764,7 +773,8 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                     model.elsets.setdefault(elset_name, []).extend(e_ids)
                 continue
             # Fase 3: C3D20/C3D20R lidos com os 20 nos (continuacoes incluidas).
-            supported_elem = etype in ("C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R", "S3", "S4", "S4R", "S6", "S8", "S8R", "B31", "B32", "B32R")
+            supported_elem = etype in ("C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R", "S3", "S4", "S4R", "S6", "S8", "S8R", "B31", "B32", "B32R",
+            "CPS3", "CPS4", "CPS4R", "CPS6", "CPS8", "CPS8R", "CPE3", "CPE4", "CPE4R", "CPE6", "CPE8", "CPE8R")
             npe = NODES_PER_ELEMENT.get(etype)
             i += 1
             if not supported_elem:
@@ -1181,6 +1191,23 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 ori_ss = _param_val(line, "ORIENTATION")
                 if ori_ss:
                     model.section_orientations[match_elset.group(1)] = ori_ss
+                # Fase 11b: espessura de elementos planos (2o campo da linha de dados; padrao 1).
+                j = i + 1
+                while j < len(lines) and (not lines[j].strip() or lines[j].strip().startswith("**")):
+                    j += 1
+                if j < len(lines) and not _is_keyword_line(lines[j]):
+                    tok = lines[j].split(",")[0].strip()
+                    if tok:
+                        try:
+                            model.solid_section_thickness[match_elset.group(1)] = _parse_float(tok)
+                            model.solid_section_thickness_line[match_elset.group(1)] = lineno
+                        except ValueError:
+                            pass
+                off_ss = _param_val(line, "OFFSET")
+                if off_ss is not None:
+                    model.solid_section_offset[match_elset.group(1)] = (off_ss, lineno)
+                if "NODAL THICKNESS" in upper:
+                    model.solid_section_nodal_thickness[match_elset.group(1)] = lineno
             i += 1
             continue
 

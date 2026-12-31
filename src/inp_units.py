@@ -279,6 +279,8 @@ def convert_model(model, system: str) -> None:
         seen.add(id(bc))
         if bc.dof in (1, 2, 3):
             bc.value *= L
+    for sname_t in list((getattr(model, "solid_section_thickness", {}) or {}).keys()):
+        model.solid_section_thickness[sname_t] *= L
     for sh in getattr(model, "shell_sections", []):
         if sh.thickness is not None:
             sh.thickness *= L

@@ -660,6 +660,8 @@ def compare(deck, out, manifest, refs):
 
     elements = [str(e).upper() for e in manifest.get("element_types", [])]
     native = any(re.match(r"^(S\d|B\d|T\dD)", e) for e in elements)
+    # Fase 11b: CPS/CPE nativos sao formulacao 2D; o CCX expande para C3D. D9: ate 5%.
+    plane = bool(elements) and all(e.startswith(("CPS", "CPE")) for e in elements)
     results, missing = [], []
 
     for info in manifest.get("steps", []):
@@ -667,7 +669,7 @@ def compare(deck, out, manifest, refs):
         analysis = str(info.get("analysis", "")).lower()
         if analysis in ("frequency", "buckle"):
             key = "frequency_hz" if analysis == "frequency" else "buckling_factor"
-            tol = 0.05 if native else (0.005 if analysis == "frequency" else 0.02)
+            tol = 0.05 if (native or plane) else (0.005 if analysis == "frequency" else 0.02)
             eb = [e for e in eigen if e["step"] == st and e["kind"] == analysis]
             if not eb:
                 missing.append(st)
@@ -718,7 +720,7 @@ def compare(deck, out, manifest, refs):
         field = "NT" if analysis == "heat" or "therm" in analysis and analysis == "thermal" else "U"
         if analysis in ("heat", "thermal", "heat transfer"):
             field = "NT"
-        tol = 0.05 if native else 0.01
+        tol = 0.05 if (native or plane) else 0.01
         # D2: nao ha tolerancia separada para temperatura; exige precisao de impressao.
         if field == "NT" and not native:
             tol = 0.0

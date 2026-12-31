@@ -32,7 +32,9 @@ SOLID_ELEMENTS = {"C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R"}
 SHELL_ELEMENTS = {"S3", "S4", "S4R", "S6", "S8", "S8R"}
 BEAM_ELEMENTS = {"B31", "B32", "B32R"}
 STRUCTURAL_ELEMENTS = SHELL_ELEMENTS | BEAM_ELEMENTS
-IMPLEMENTED_ELEMENTS = SOLID_ELEMENTS | STRUCTURAL_ELEMENTS
+PLANE_ELEMENTS = {"CPS3", "CPS4", "CPS4R", "CPS6", "CPS8", "CPS8R",
+                  "CPE3", "CPE4", "CPE4R", "CPE6", "CPE8", "CPE8R"}
+IMPLEMENTED_ELEMENTS = SOLID_ELEMENTS | STRUCTURAL_ELEMENTS | PLANE_ELEMENTS
 SPRING_ELEMENTS = {"SPRINGA", "SPRING1", "SPRING2"}
 
 # Cartoes interpretados pelo solver.
@@ -75,7 +77,7 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "CONDUCTIVITY": {"TYPE"},
     "HYPERELASTIC": {"NEO HOOKE", "NEO-HOOKE", "NEOHOOKE"},
     "PLASTIC": {"HARDENING"},
-    "SOLID SECTION": {"ELSET", "MATERIAL", "ORIENTATION"},
+    "SOLID SECTION": {"ELSET", "MATERIAL", "ORIENTATION", "OFFSET"},
     "SHELL SECTION": {"ELSET", "MATERIAL", "OFFSET", "ORIENTATION"},
     "BEAM SECTION": {"ELSET", "MATERIAL", "SECTION", "OFFSET1", "OFFSET2"},
     "NORMAL": set(),
@@ -113,7 +115,7 @@ ALLOWED_PARAMS: Dict[str, Set[str]] = {
     "FILM": {"OP", "AMPLITUDE", "FILM AMPLITUDE"},
     "TEMPERATURE": {"OP", "AMPLITUDE"},
     "END STEP": set(),
-    "NODE FILE": {"GLOBAL"},
+    "NODE FILE": {"GLOBAL", "OUTPUT"},
     "EL FILE": {"GLOBAL", "NSET"},
     "NODE PRINT": {"NSET", "TOTALS", "GLOBAL", "FREQUENCY"},
     "EL PRINT": {"ELSET", "GLOBAL", "FREQUENCY"},
@@ -427,6 +429,12 @@ def validate_capabilities(model) -> None:
                         errors.append("L{0}: *STEP, INC={1} invalido (esperado inteiro >= 1).".format(
                             lineno, pval.strip()))
 
+            elif key == "NODE FILE" and pname_u == "OUTPUT":
+                _pt = {el.type.upper() for el in model.elements.values()}
+                if not (_pt and _pt <= PLANE_ELEMENTS and pval_u in ("2D", "3D")):
+                    errors.append(
+                        "L{0}: parametro '{1}' de *{2} nao implementado no FenicsEDSS. Cartao: {3}".format(
+                            lineno, pname.strip(), key, header.strip()))
             elif key == "OUTPUT" and pname_u == "FREQUENCY" and pval.strip() != "1":
                 errors.append("L{0}: *OUTPUT, FREQUENCY={1} nao implementado (so FREQUENCY=1 em estatica linear).".format(
                     lineno, pval.strip()))
@@ -896,6 +904,11 @@ def validate_capabilities(model) -> None:
                          .format(req.line))
                     if w not in model.phase4_warnings:
                         model.phase4_warnings.append(w)
+                    continue
+                _pt = {el.type.upper() for el in model.elements.values()}
+                if fld == "NOE" and _pt and _pt <= PLANE_ELEMENTS:
+                    # NOE: tensoes extrapoladas aos nos no .dat/.frd do CCX; nao altera a solucao.
+                    # O Fenics-EDSS grava S medio por elemento no VTU.
                     continue
                 if fld not in allowed_fields:
                     errors.append(
@@ -1440,6 +1453,86 @@ def validate_capabilities(model) -> None:
                 model.phase4_warnings = getattr(model, "phase4_warnings", [])
                 if w not in model.phase4_warnings:
                     model.phase4_warnings.append(w)
+
+
+    # Fase 11b: elementos 2D de estado plano (CPS/CPE), D1.
+    plane_types = sorted(set(types) & PLANE_ELEMENTS)
+    if plane_types:
+        others = sorted(set(types) - PLANE_ELEMENTS)
+        if others:
+            ln_m = elem_lines.get(plane_types[0])
+            errors.append("L{0}: *ELEMENT, TYPE={1}: mistura de elementos planos 2D com outros tipos nao implementada na Fase 11b: {2}.".format(
+                ln_m, plane_types[0], types))
+        fams = {t[:3] for t in plane_types}
+        if len(fams) > 1:
+            errors.append("*ELEMENT: mistura de CPS (tensao plana) e CPE (deformacao plana) nao implementada na Fase 11b: {0}.".format(plane_types))
+        for ln_c, header_c in rec.keywords:
+            key_c = normalize_keyword(header_c)
+            if key_c in ("TIE", "CONTACT PAIR", "CLEARANCE"):
+                errors.append("L{0}: *{1} com elementos planos 2D ({2}) nao implementado na Fase 11b (contato e TIE apenas em solidos 3D). Cartao: {3}".format(
+                    ln_c, key_c, "/".join(plane_types), header_c.strip()))
+            if key_c in ("TEMPERATURE", "EXPANSION", "HEAT TRANSFER", "INITIAL CONDITIONS") and key_c != "INITIAL CONDITIONS":
+                errors.append("L{0}: *{1} com elementos planos 2D ({2}) nao implementado na Fase 11b (sem carga termica em 2D). Cartao: {3}".format(
+                    ln_c, key_c, "/".join(plane_types), header_c.strip()))
+        if getattr(model, "equations", []) or getattr(model, "rigid_bodies", []) or getattr(model, "spring_elements", {}) or getattr(model, "mpcs", []):
+            errors.append("*EQUATION, *MPC, *RIGID BODY ou *SPRING com elementos planos 2D nao implementado na Fase 11b.")
+        for mat in model.materials.values():
+            if getattr(mat, "hyperelastic", False):
+                errors.append("*HYPERELASTIC com elementos planos 2D nao implementado na Fase 11b (apenas *ELASTIC isotropico).")
+            if getattr(mat, "elastic_type", "ISO") not in ("ISO", "ISOTROPIC"):
+                errors.append("*ELASTIC, TYPE={0} com elementos planos 2D nao implementado na Fase 11b (apenas isotropico).".format(mat.elastic_type))
+        pass
+    else:
+        for sname, (off_v, ln_o) in (getattr(model, "solid_section_offset", {}) or {}).items():
+            errors.append("L{0}: parametro 'OFFSET' de *SOLID SECTION nao implementado no FenicsEDSS. Cartao: *SOLID SECTION,ELSET={1},OFFSET={2}".format(ln_o, sname, off_v))
+    if plane_types:
+        for sname, (off_v, ln_o) in (getattr(model, "solid_section_offset", {}) or {}).items():
+            try:
+                off_f = float(off_v)
+            except ValueError:
+                off_f = float("nan")
+            if off_f != 0.0:
+                errors.append("L{0}: *SOLID SECTION, OFFSET={1} nao implementado na Fase 11b (so OFFSET=0).".format(ln_o, off_v))
+        for sname, ln_n in (getattr(model, "solid_section_nodal_thickness", {}) or {}).items():
+            errors.append("L{0}: *SOLID SECTION, NODAL THICKNESS nao implementado na Fase 11b (espessura uniforme por secao).".format(ln_n))
+        sec_elsets = {k.upper() for k in model.solid_sections}
+        for sname, tval in (getattr(model, "solid_section_thickness", {}) or {}).items():
+            if not (tval > 0.0):
+                errors.append("L{0}: *SOLID SECTION, ELSET={1}: espessura {2} nao positiva para elemento plano 2D.".format(
+                    model.solid_section_thickness_line.get(sname, 0), sname, tval))
+        covered = set()
+        elsets_up = {k.upper(): v for k, v in model.elsets.items()}
+        for sname in sec_elsets:
+            covered.update(int(e) for e in elsets_up.get(sname, []))
+        missing_sec = sorted(int(e) for e in model.elements if int(e) not in covered)
+        if missing_sec:
+            errors.append("Elementos planos 2D sem *SOLID SECTION: {0}{1}.".format(missing_sec[:10], " ..." if len(missing_sec) > 10 else ""))
+        for n, (step, is_nl) in enumerate(zip(model.steps, nl), start=1):
+            if is_nl:
+                errors.append("L{0}: *STEP, parametro NLGEOM: Passo {1}: NLGEOM com elementos planos 2D nao implementado na Fase 11b (apenas analise linear).".format(step.line, n))
+            if step.analysis_type != "static":
+                errors.append("L{0}: *STEP, parametro procedimento: Passo {1}: procedimento '{2}' com elementos planos 2D nao implementado na Fase 11b (apenas *STATIC linear).".format(
+                    step.line, n, step.analysis_type))
+            if getattr(step, "dsloads", None):
+                errors.append("Passo {0}: *DSLOAD com elementos planos 2D nao implementado na Fase 11b.".format(n))
+            for dl in step.dloads:
+                if dl.face.upper() not in ("P1", "P2", "P3", "P4"):
+                    errors.append("Passo {0}: *DLOAD tipo {1} nao implementado para elementos planos 2D (use P1..P4 nas arestas ou GRAV).".format(n, dl.face))
+            for bl in getattr(step, "body_loads", []):
+                if bl.kind.upper() != "GRAV":
+                    errors.append("Passo {0}: *DLOAD {1} com elementos planos 2D nao implementado na Fase 11b (apenas GRAV).".format(n, bl.kind))
+        all_bcs = list(model.initial_boundary) + [bc for st in model.steps for bc in st.boundary]
+        for bc in all_bcs:
+            if bc.dof not in (1, 2):
+                errors.append("*BOUNDARY com elementos planos 2D aceita apenas DOFs 1 e 2 (recebido DOF {0} no no {1}).".format(bc.dof, bc.node))
+        for st in model.steps:
+            for cl in st.loads:
+                if cl.dof not in (1, 2):
+                    errors.append("*CLOAD com elementos planos 2D aceita apenas DOFs 1 e 2 (recebido DOF {0} no no {1}).".format(cl.dof, cl.node))
+        for nid, nd in model.nodes.items():
+            if abs(float(nd.z)) > 0.0:
+                errors.append("*NODE {0}: coordenada z={1} nao nula em modelo de elementos planos 2D; a Fase 11b exige o plano z=0.".format(nid, nd.z))
+                break
 
     # Fase 11a: *STEP, INC limita o numero de incrementos.
     if not getattr(model, "_fc_profile_f11", False):
