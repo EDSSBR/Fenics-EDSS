@@ -89,3 +89,7 @@ docker run --rm \
 Não reutilize um container de nome fixo (`docker exec fenicsx-edss`).
 Dois jobs ao mesmo tempo precisam de diretórios de saída diferentes.
 O contrato completo está em `docs/03_CONTRATO_INTEGRACAO_FEMEDSS.md`.
+
+## Licença
+
+Código da EDSS: [LICENSE](LICENSE), proprietária. Componentes de terceiros: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -15,6 +15,15 @@ Mapa da documentação, na ordem de leitura. Revisão de 31/12/2026: planos, mem
 | 06 | [06_PERFIL_FC.md](06_PERFIL_FC.md) | perfil FC (`--profile fc`): whitelist, campos, solvers e histórico dos lotes de novembro | ao usar ou manter o perfil FC |
 | 07 | [07_TESTES.md](07_TESTES.md) | anexo com os 517 testes, por categoria e por arquivo | ao rodar ou ampliar os testes |
 
+## Licenças (na raiz do repositório)
+
+| Documento | O que é | Quando ler |
+|---|---|---|
+| [LICENSE](../LICENSE) | licença proprietária da EDSS para o código próprio | para saber as condições de uso |
+| [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | componentes de terceiros, origem dos exemplos do CalculiX e checklist de distribuição | antes de entregar o solver a um cliente |
+| [licenses/](../licenses/) | textos oficiais da LGPL-3.0, GPL-3.0 e GPL-2.0 | junto com os avisos de terceiros |
+| [examples/LICENSE_CALCULIX_EXAMPLES.md](../examples/LICENSE_CALCULIX_EXAMPLES.md) | aviso GPL-2.0 dos exemplos provenientes do CalculiX | ao usar ou entregar os exemplos |
+
 ## Histórico
 
 [historico/](historico/) guarda o que é plano, registro de fase ou documento superado, sem numeração:

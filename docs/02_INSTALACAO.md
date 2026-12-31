@@ -53,6 +53,18 @@ docker compose -f docker-compose-general.yaml build
 
 O `docker-compose.yaml` é local de cada máquina (caminhos absolutos) e não é versionado.
 
+### Imagem sem gmsh (`edss/fenicsx:dev-nogmsh`)
+
+O `docker/Dockerfile` constrói a imagem a partir de `dolfinx/dolfinx:stable`; o gmsh 4.15.2.dev1 vinha compilado nessa imagem base, em `/usr/local` (não havia pacote apt do gmsh). O Fenics-EDSS não usa o gmsh. Para remover o gmsh sem mudar a versão do DOLFINx, use o Dockerfile derivado, fixado no digest da imagem validada `33180f8f7f1d`:
+
+```bash
+docker build --pull=false -f docker/Dockerfile.fenicsx-nogmsh -t edss/fenicsx:dev-nogmsh docker/
+docker run --rm edss/fenicsx:dev-nogmsh python3 -c "import dolfinx; print(dolfinx.__version__)"
+docker run --rm edss/fenicsx:dev-nogmsh python3 -c "import gmsh"   # deve falhar com ModuleNotFoundError
+```
+
+A máquina precisa ter a imagem validada de origem. Depois, rode a suíte e o exemplo 0001 (seção 5) com `edss/fenicsx:dev-nogmsh`. A FemEDSS-app usa `edss/fenicsx:dev` por padrão; a troca dessa tag exige liberação do Valdir. Observação sobre as camadas da imagem: ver [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
 ### 2.2 `ubuntu-calculix:condaforge-2.23` (referência)
 
 Imagem de referência com o CalculiX 2.23 do conda-forge (`calculix=2.23=pl5321h92dc11e_8`), sobre Debian 12, ID `708c39745b9c` nas duas máquinas. O Dockerfile dela não está no repositório do Fenics-EDSS; leve-a por `docker save`/`docker load`, como acima. Uso típico, só para gerar referência:

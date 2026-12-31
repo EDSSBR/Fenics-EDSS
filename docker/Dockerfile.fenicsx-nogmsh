@@ -1,0 +1,16 @@
+# Remove o gmsh (GPL) da imagem validada, sem reconstruir a partir de dolfinx/dolfinx:stable.
+# O gmsh veio compilado na imagem base dolfinx/dolfinx; não há pacote apt do gmsh.
+FROM edss/fenicsx:dev@sha256:33180f8f7f1dfdc270cecd44d2e977270d3d20374bfab2cb8aa80e9a8e9af0e2
+
+LABEL description="FEniCSx solver environment for EDSS, sem gmsh"
+
+RUN python3 -m pip uninstall -y gmsh || echo "pip nao removeu o gmsh instalado manualmente; segue a limpeza manual"; \
+    pkgs="$(dpkg-query -W -f='${Package} ${Status}\n' | awk '/gmsh/ && /install ok installed/ {print $1}')"; \
+    if [ -n "$pkgs" ]; then apt-get purge -y $pkgs; fi; \
+    rm -rf /usr/local/lib/gmsh.py /usr/local/lib/gmsh.jl /usr/local/lib/gmsh-*.dist-info \
+           /usr/local/lib/libgmsh.so* /usr/local/lib/__pycache__/gmsh.* \
+           /usr/local/bin/gmsh \
+           /usr/local/include/gmsh.h /usr/local/include/gmshc.h /usr/local/include/gmsh.h_cwrap /usr/local/include/gmsh.f90 \
+           /usr/local/share/man/man1/gmsh.1 /usr/local/share/gmsh /usr/local/share/doc/gmsh; \
+    ldconfig; \
+    rm -rf /var/lib/apt/lists/*

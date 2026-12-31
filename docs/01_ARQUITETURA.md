@@ -180,7 +180,8 @@ flowchart LR
 | numpy, scipy | **Terceiro** (BSD) | arrays e álgebra | imports |
 | Imagem `dolfinx/dolfinx:stable` | **Terceiro** | base Docker | `docker/Dockerfile` |
 | meshio | **não usado** | — | não instalado na imagem e nenhum import |
-| gmsh | **na imagem, não usado pelo solver** | gerador de malha da imagem base | nenhum import em `src/` |
+| gmsh | **removido** em `edss/fenicsx:dev-nogmsh`; ainda presente em `edss/fenicsx:dev` | gerador de malha que vinha compilado na imagem base | nenhum import ou chamada em `src/`, `tests/` ou `tools/`; `docker/Dockerfile.fenicsx-nogmsh` |
+| Decks dos exemplos 0011–0087 | **Terceiro** (GPL-2.0, autores do CalculiX) | casos de teste e validação | [examples/LICENSE_CALCULIX_EXAMPLES.md](../examples/LICENSE_CALCULIX_EXAMPLES.md) |
 | CalculiX (ccx) | **Terceiro** (GPL-2.0) | só referência: processo externo, nunca chamado pelo solver | `tools/classify_ccx_suite.py` chama `ccx` só para classificar |
 
 As licenças estão detalhadas na seção 8.
@@ -370,6 +371,8 @@ Conferido em 31/12/2026, somente leitura, nas duas máquinas.
 
 ## 8. Licenças
 
+O código próprio da EDSS é proprietário: ver [LICENSE](../LICENSE). A lista completa dos componentes de terceiros, com fontes e obrigações, e a checklist de distribuição na infraestrutura do cliente estão em [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Os textos estão em [licenses/](../licenses/).
+
 Levantamento feito em 31/12/2026 nos metadados dos pacotes e nos arquivos de licença dentro da imagem `edss/fenicsx:dev` (`33180f8f7f1d`) e da imagem `ubuntu-calculix:condaforge-2.23`.
 
 | Componente | Versão na imagem | Licença encontrada | Onde se aplica |
@@ -385,16 +388,17 @@ Levantamento feito em 31/12/2026 nos metadados dos pacotes e nos arquivos de lic
 | numpy | 2.4.6 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | arrays |
 | scipy | 1.17.1 | BSD (classificador "BSD License") | álgebra esparsa |
 | pytest | 9.0.3 | MIT | só testes |
-| gmsh | 4.15.2.dev1 | GPLv2+ (classificador) | na imagem, não usado pelo solver |
+| gmsh | 4.15.2.dev1 | GPLv2+ (classificador) | removido em `edss/fenicsx:dev-nogmsh`; ainda presente em `edss/fenicsx:dev` |
 | Demais pacotes Python da imagem (matplotlib, ipython, numba etc.) | — | MIT, BSD, Apache, PSF, MPL-2.0, ISC conforme o pacote | ferramentas da imagem base, não importadas pelo solver |
 | Ubuntu | 24.04.4 LTS | licenças próprias de cada pacote da distribuição | sistema base da imagem |
 | CalculiX | 2.23 | GPL-2.0 (texto da GPL versão 2 no pacote conda-forge; metadado `GPL-2.0-or-later`) | só referência, processo externo |
-| Repositório Fenics-EDSS | `68b066d` | **não há arquivo LICENSE** | código EDSS |
+| Exemplos do CalculiX (0011–0087) e parte das fixtures | 2.23 | GPL-2.0 | casos de teste e validação; ver [examples/LICENSE_CALCULIX_EXAMPLES.md](../examples/LICENSE_CALCULIX_EXAMPLES.md) |
+| Repositório Fenics-EDSS | — | proprietária da EDSS ([LICENSE](../LICENSE), minuta pendente de revisão jurídica) | código EDSS |
 
 **O que isso significa, em linguagem simples**
 
 - **LGPL (DOLFINx, FFCx, UFL):** permite usar as bibliotecas num produto comercial. O Fenics-EDSS apenas importa essas bibliotecas e não as modifica nem as copia. Se um dia a EDSS distribuir a imagem ou um pacote com elas, precisa manter os avisos de licença e permitir que o usuário troque a biblioteca LGPL por outra versão (na prática, basta não impedir a substituição dentro da imagem). Como o código da EDSS fica fora da imagem e é montado em `/app`, ele não se mistura com essas bibliotecas.
 - **MIT e BSD (Basix, PETSc, SLEPc, mpi4py, numpy, scipy):** exigem apenas manter o aviso de copyright e a licença quando se redistribui.
-- **GPL do CalculiX:** o ccx roda como programa separado, em outra imagem, só para gerar resultados de referência. O Fenics-EDSS não contém código do CalculiX nem se liga a ele; usa apenas o formato de arquivo `.inp` e compara resultados. Por isso a GPL do CCX não se estende ao código da EDSS. Se algum dia código do CCX for reaproveitado, a GPL passa a valer para esse código.
-- **gmsh (GPLv2+):** está na imagem base, mas o solver não o importa nem o chama. Se passar a ser usado, a GPL precisa ser reavaliada.
-- **Código da EDSS:** sem licença declarada no repositório. Sem um arquivo LICENSE, vale o direito autoral padrão (todos os direitos reservados). Se o Valdir quiser definir uma licença, é uma decisão dele.
+- **GPL do CalculiX:** o ccx roda como programa separado, em outra imagem, só para gerar resultados de referência. O solver do Fenics-EDSS não contém código do CalculiX nem se liga a ele; usa o formato de arquivo `.inp` e compara resultados. Por isso a GPL do CCX não se estende ao código da EDSS. Os decks de teste copiados da suíte do CalculiX permanecem no repositório com o aviso GPL-2.0. Se algum dia código do CCX for reaproveitado, a GPL passa a valer para esse código.
+- **gmsh (GPLv2+):** o solver não o importa nem o chama, e ele foi removido na imagem derivada `edss/fenicsx:dev-nogmsh`. As camadas herdadas da imagem de origem ainda contêm os arquivos antigos; ver [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+- **Código da EDSS:** proprietário. O uso, a cópia, a modificação e a distribuição dependem de contrato escrito com a EDSS, sem restringir os direitos dos componentes de terceiros ([LICENSE](../LICENSE)).

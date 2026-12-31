@@ -1,0 +1,15 @@
+<!-- Minuta pendente de revisão jurídica. Remover este comentário na versão final. -->
+
+LICENÇA PROPRIETÁRIA DO FENICS-EDSS
+
+Copyright (c) 2026 EDSS. Todos os direitos reservados.
+
+1. Propriedade. O Fenics-EDSS, incluindo seu código, documentação e demais materiais desenvolvidos pela EDSS, é software proprietário da EDSS.
+
+2. Permissões. O uso, a cópia, a modificação e a distribuição deste software, no todo ou em parte, só são permitidos mediante contrato escrito com a EDSS (licença de uso, termos de serviço ou contrato de manutenção), e nos limites desse contrato. Nenhum outro direito é concedido.
+
+3. Componentes de terceiros. Os componentes de terceiros incluídos no repositório ou distribuídos com o software continuam regidos exclusivamente pelas próprias licenças, listadas em THIRD_PARTY_NOTICES.md. Esta licença não restringe nenhum direito garantido por essas licenças. Em especial, quanto aos componentes sob a GNU Lesser General Public License versão 3 (LGPL-3.0), o licenciado pode modificar e substituir essas bibliotecas e fazer engenharia reversa para depurar essas modificações.
+
+4. Avisos. As cópias autorizadas devem manter este aviso de copyright e os avisos de terceiros.
+
+5. Contato. valdir@edss.com.br
