@@ -531,7 +531,7 @@ def c3d8r_mean_stiffness(xl, E, nu):
     S = shp.T @ xl.T  # sum(i,j)
     gs = _GB - S @ _GB
     a = 0.005 * float(np.sum(shp * shp) * vol)
-    ahr = D[0, 0] * a
+    ahr = E * a  # hgstiffness.f: ahr = elas(1) * a, com elas(1) = E
     Kh = ahr * (gs @ gs.T)
     for i in range(8):
         for j in range(8):

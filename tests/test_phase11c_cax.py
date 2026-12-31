@@ -176,3 +176,23 @@ def test_refuse_dof3(tmp_path):
     txt = _base().replace("*BOUNDARY\n", "*BOUNDARY\n1, 3, 3\n", 1)
     r, out = cli_text(tmp_path, txt, "dof3")
     _refused(r, out, "DOFs 1 e 2")
+
+
+# Flexao em 4R contra o CCX 2.23 no mesmo deck. D9: mesma malha, formulacao e condicoes
+# de contorno -> 1% em deslocamento. O hourglass usa E, como hgstiffness.f.
+# Placa circular engastada R=10, t=1, pressao 1, CAX4R 5x1 (no 1: centro, face inferior).
+# Viga em balanco L=100, h=10, espessura 1, P=100, CPS4R 10x2 (no 22: meio da ponta).
+@pytest.mark.parametrize("name,node", [
+    ("plate_cax4r_5x1", 1),
+    ("beam_cps4r_10x2", 22),
+])
+def test_bending_4r_matches_ccx(tmp_path, name, node):
+    r, out = cli(tmp_path, FIX / (name + ".inp"), name)
+    assert r.returncode == 0, r.stdout
+    got = read_u(out)
+    ref = read_ref(FIX / (name + ".dat.ref"))
+    assert set(got) == set(ref)
+    err = abs(got[node][1] - ref[node][1]) / abs(ref[node][1])
+    print("%s: uy FE=%.9e CCX=%.9e erro=%.5g" % (name, got[node][1], ref[node][1], err))
+    assert err <= 0.01, (name, got[node], ref[node], err)
+    assert rel_err(got, ref) <= 0.01, (name, rel_err(got, ref))

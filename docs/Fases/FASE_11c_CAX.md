@@ -1,6 +1,6 @@
 # Fase 11c — elementos axissimétricos CAX
 
-Branch local fase11c, base fase11b 82bf706 (F0–F11a e estática 2D CPS/CPE). Sem push e sem merge. A árvore principal continua em dev. A fase11b está sendo rebaseada em outro worktree; esta branch será rebaseada sobre esse resultado depois.
+Branch fase11c, iniciada sobre a fase11b 82bf706 e rebaseada sobre dev fd270a5 (F11b integrada). O Luiz aprovou o commit original 4ba5e02 com ressalva; as correções abaixo atendem a essa ressalva.
 
 ## Escopo implementado
 
@@ -14,7 +14,7 @@ Branch local fase11c, base fase11b 82bf706 (F0–F11a e estática 2D CPS/CPE). S
 
 Integração com 2·π·r e deformação circunferencial ε_θθ = u_r/r, com a matriz elástica isotrópica 3D nas componentes [rr, zz, θθ, rz]. Quadratura igual à dos elementos planos: T3 1 ponto, T6 3 pontos, Q4 2×2, Q8 3×3, Q8R 2×2.
 
-CAX4R: o Q4 de 1 ponto sem estabilização tem modos de hourglass (o caso de CLOAD sintético ficou singular). Foi reproduzida a expansão do CCX: setor C3D8R de 2 graus, deformação média com hourglass de Flanagan–Belytschko (shape8hr.f), e os MPCs axissimétricos de gen3dfrom2d.f (lado a −α: u_x = cos α·u_r, u_z = −sin α·u_r; lado a +α: u_z = +sin α·u_r; u_y igual nos dois lados). A rigidez do setor é multiplicada por 180 para corresponder à volta completa. Massa e cargas do CAX4R vêm do elemento nativo.
+CAX4R: o Q4 de 1 ponto sem estabilização tem modos de hourglass (o caso de CLOAD sintético ficou singular). Foi reproduzida a expansão do CCX: setor C3D8R de 2 graus, deformação média com hourglass de Flanagan–Belytschko (shape8hr.f), e os MPCs axissimétricos de gen3dfrom2d.f (lado a −α: u_x = cos α·u_r, u_z = −sin α·u_r; lado a +α: u_z = +sin α·u_r; u_y igual nos dois lados). A rigidez do setor é multiplicada por 180 para corresponder à volta completa. Massa e forças de corpo do CAX4R vêm do elemento nativo. A pressão (*DLOAD P) do CAX4R é integrada com 1 ponto, no meio da aresta, como o CCX faz para C3D8R (e_c3d.f).
 
 ## Convenção de carga do CCX 2.23 (conferida no fonte)
 
@@ -25,7 +25,7 @@ CAX4R: o Q4 de 1 ponto sem estabilização tem modos de hourglass (o caso de CLO
 
 Conclusão: o valor de *CLOAD é a força total na volta de 360° (não por radiano). Como a formulação nativa integra a volta completa (2·π·r), o *CLOAD é aplicado com o valor do deck, sem escala. Pressão, GRAV e CENTRIF são aplicados como escritos. O valor da linha de dados de *SOLID SECTION é ignorado para CAX, como no CCX.
 
-Verificação: ax6 sem NLGEOM (*CLOAD 83,2,1) bate com o CCX em 1,1e-5; os casos sintéticos com *CLOAD radial batem entre 1,4e-4 e 9,4e-3.
+Verificação: ax6 sem NLGEOM (*CLOAD 83,2,1) bate com o CCX em 1,1e-5; os casos sintéticos com *CLOAD radial batem entre 1,4e-4 e 9,4e-3 (valores anteriores à correção do hourglass).
 
 ## Validação
 
@@ -44,7 +44,7 @@ No CAX8R 16×8, S22 = σ_zz = 20,000000 = 2·ν·A, como exige a deformação pl
 
 Disco girante: o deck oficial axial.inp (CAX8R, CENTRIF) e os casos sintéticos com CENTRIF foram comparados com o CCX (abaixo).
 
-Contra o CCX 2.23 no mesmo deck, erro relativo máximo de U:
+Contra o CCX 2.23 no mesmo deck, erro relativo máximo de U (medição antes da correção do hourglass da seção abaixo):
 
 | Elemento | Pressão interna 4×2 / 16×8 | CLOAD radial 4×2 / 16×8 | CENTRIF 4×2 / 16×8 |
 |---|---|---|---|
@@ -86,15 +86,47 @@ APROVADO 1, RECUSADO 19, FALHA 0, ACEITO SILENCIOSO 0.
 | ring3, ring4 (CAX8) | RECUSADO | *FRICTION; *COUPLED TEMPERATURE-DISPLACEMENT |
 | thread (CAX8) | RECUSADO | *PRE-TENSION SECTION; contato |
 
-Pacote oficial inteiro (638 decks), comparado com a classificação da F11a final (fcf236b, base da 82bf706): 78 APROVADO, 560 RECUSADO, 0 FALHA, 0 ACEITO SILENCIOSO. Nenhum deck antes aprovado regrediu; axial passou de RECUSADO a APROVADO. A classificação da integração da F11b (official-final, 79 aprovados) inclui rot1 e rot2, aprovados pelo commit f8ee43c, que não está na 82bf706; nesta base eles continuam recusados como em fcf236b, e voltam a ser aprovados no rebase sobre a F11b integrada.
+Pacote oficial antes do rebase (registro histórico, 638 decks), comparado com a classificação da F11a final (fcf236b, base da 82bf706): 78 APROVADO, 560 RECUSADO, 0 FALHA, 0 ACEITO SILENCIOSO. Nenhum deck antes aprovado regrediu; axial passou de RECUSADO a APROVADO. A classificação da integração da F11b (official-final, 79 aprovados) inclui rot1 e rot2, aprovados pelo commit f8ee43c, que não está na 82bf706; nesta base eles continuam recusados como em fcf236b, e voltam a ser aprovados no rebase sobre a F11b integrada.
+
+## Correção do hourglass 4R após a validação do Luiz
+
+A rotina comum de CPS4R, CPE4R e CAX4R (c3d8r_mean_stiffness, em src/fc_plane2d.py) usava D[0,0] = λ+2μ no coeficiente de hourglass. O hgstiffness.f do CCX 2.23 usa elas(1) = E. Agora usa E. Com ν = 0,3, o coeficiente anterior era 1,346 vez o do CCX. A escala ×180 do CAX4R foi mantida.
+
+Só com a troca para E, a placa circular CAX4R 5×1 ainda ficava 3,02% abaixo do CCX. A diferença restante vinha da pressão: o Fenics-EDSS integrava a pressão com 2 pontos, e o CCX integra a pressão do C3D8R com 1 ponto (e_c3d.f). A pressão do CAX4R passou a usar 1 ponto. Em arestas lineares com pressão uniforme, a força total por aresta é a mesma; muda apenas a distribuição entre os dois nós. Os demais elementos não mudaram.
+
+Comparação com o CCX 2.23 no mesmo deck (E = 210000, ν = 0,3):
+
+| Caso | CCX (mm) | Original (mm) | Só hourglass E (mm) | Final (mm) | Erro original → final |
+|---|---:|---:|---:|---:|---:|
+| Placa circular engastada CAX4R 5×1, R=10, t=1, pressão 1; nó 1 (centro) | −3,852327e-3 | −2,856522e-3 | −3,735951e-3 | −3,853109e-3 | 25,85% → 0,020% |
+| Viga em balanço CPS4R 10×2, L=100, h=10, espessura 1, P=100; nó 22 (ponta) | −0,4978702 | −0,3922007 | −0,4982675 | −0,4982675 | 21,22% → 0,080% |
+| Mesma viga em CPE4R (verificação adicional) | −0,4876909 | −0,3855563 | −0,4876909 | −0,4876909 | 20,94% → < 0,001% |
+
+Placa em relação à teoria de Kirchhoff, q·R⁴/(64·D) = 8,125e-3 mm: original 0,352; só com hourglass E, 0,460; final 0,474; CCX 0,474.
+
+A placa e a viga CPS4R entraram como test_bending_4r_matches_ccx em tests/test_phase11c_cax.py, com limite de 1% (D9) na flecha e no campo de deslocamentos. Referências do CCX 2.23 em tests/fixtures/f11c/.
+
+## Classificação e testes após a integração sobre fd270a5
+
+| Conjunto | Total | APROVADO | RECUSADO | FALHA | ACEITO SILENCIOSO |
+|---|---:|---:|---:|---:|---:|
+| Pacote oficial, dev fd270a5 | 638 | 79 | 559 | 0 | 0 |
+| Pacote oficial, F11c | 638 | 80 | 558 | 0 | 0 |
+| Exemplos 0011–0087 | 77 | 15 | 62 | 0 | 0 |
+
+O único delta de classe foi axial, de RECUSADO a APROVADO, porque a F11c implementa CAX. Nenhum deck antes aprovado mudou de classe nem de erro registrado. O pacote oficial não contém deck com CPS4R, CPE4R ou CAX4R; por isso a correção do hourglass não altera os valores registrados na classificação oficial. Tabelas: docs/Fases/FASE_11c_suite_oficial.csv e docs/Fases/FASE_11c_exemplos.csv.
 
 ## Testes
 
-tests/test_phase11c_cax.py, pela CLI: axial contra o .dat.ref, ax6 recusado por NLGEOM, ax6 sem NLGEOM contra o .dat.ref, Lamé em CAX8R e CAX4, S33/σ_zz de Lamé, e recusas D1 (NLGEOM, FREQUENCY, contato, expansão, raio negativo, DOF 3) com exit 2, solver_run falso e sem VTU. Junto com tests/test_phase11b_plane2d.py: 40 passaram (o teste da F11b que exigia a recusa de CAX passou a exigir exit 0).
+tests/test_phase11c_cax.py e tests/test_phase11b_plane2d.py, mais as duas variantes do teste de coordenada omitida: 56 passaram.
 
-Suíte completa (--basetemp /home/valdir/mike-tmp/f11c-work/pytest-tmp): 479 passaram, 2 falharam. As duas falhas são tests/test_phase11a_suite.py::test_node_omitted_coordinate_refused, que espera a recusa de coordenada omitida em *NODE; a F11b passou a ler coordenada omitida como zero, como o CCX. As mesmas 2 falhas ocorrem na base 82bf706 (conferido em cópia exportada), portanto não vêm da F11c.
+Coordenada omitida em *NODE: lida como zero, como em nodes.f do CCX, confirmado pelo Luiz. O antigo test_node_omitted_coordinate_refused já havia sido substituído na dev fd270a5 por test_node_omitted_coordinate_is_zero_like_ccx (tests/test_phase11a_suite.py), que verifica as duas variantes. Não foi necessária outra alteração nesse teste.
+
+Suíte completa: **500 passed** (F11b: 486).
 
 Regressão 0001–0008 contra /home/valdir/mike-tmp/mdf24/reg: os 8 exemplos com exit 0 e VTU/VTK/CSV idênticos byte a byte.
+
+Rodas (--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10): ALWHEEL-STATIC-02 = **1.5246356158785555**; DEMO-RODAGEN-STATIC-02 = **0.35310747627628364**. Ambas exatamente iguais às referências.
 
 ## Fora do escopo, recusado com exit 2 (D1)
 
@@ -103,4 +135,5 @@ NLGEOM; *FREQUENCY e demais procedimentos não estáticos; contato, TIE e CLEARA
 ## Falta
 
 - *FREQUENCY axissimétrico (não incluído nesta entrega).
+- Extrapolação de tensões para a superfície (backlog).
 - Tensões por ponto de integração no formato do .dat do CCX (a saída atual é a média por elemento).

@@ -21,7 +21,7 @@ O CCX 2.23 expande o elemento 2D para um sólido 3D de uma camada (`gen3delem.f`
 - Deformação plana: λ = Eν/((1+ν)(1−2ν)), μ = E/(2(1+ν)).
 - Quadratura: T3 1 ponto, T6 3 pontos, Q4 2×2, Q4R 1 ponto, Q8 3×3, Q8R 2×2.
 
-CPS4R/CPE4R: o Q4 de 1 ponto sem estabilização diferia do CCX em cerca de 20% (CPS) e 180–197% (CPE). Foi reproduzida a expansão do CCX: hexaedro C3D8R de deformação média com hourglass de Flanagan–Belytschko (`shape8hr.f`, `hgstiffness.f`; ahr = elas(1)·a, a = 0,005·Σshp²·vol) e os MPCs de plano de `gen3dfrom2d.f`. Em tensão plana os 4 DOFs de espessura são condensados; em deformação plana uz = 0 nas duas faces. Massa e cargas do Q4R vêm do elemento nativo de 1 ponto; o hourglass não altera tração uniforme.
+CPS4R/CPE4R: o Q4 de 1 ponto sem estabilização diferia do CCX em cerca de 20% (CPS) e 180–197% (CPE). Foi reproduzida a expansão do CCX: hexaedro C3D8R de deformação média com hourglass de Flanagan–Belytschko (`shape8hr.f`, `hgstiffness.f`; ahr = elas(1)·a, a = 0,005·Σshp²·vol) e os MPCs de plano de `gen3dfrom2d.f`. Em tensão plana os 4 DOFs de espessura são condensados; em deformação plana uz = 0 nas duas faces. Massa e cargas do Q4R vêm do elemento nativo de 1 ponto; o hourglass não altera tração uniforme. Na F11c, elas(1) foi corrigido para E (antes usava λ+2μ); ver o fim deste memorial.
 
 Critério D9: precisão de impressão quando a formulação coincide com o CCX; até 5% contra o CCX expandido quando difere. O classificador usa 5% para CPS/CPE, como já fazia para cascas e vigas nativas.
 
@@ -126,3 +126,9 @@ CAX (F11c); `*FREQUENCY` e `*BUCKLE` 2D; NLGEOM; contato e TIE; térmico, temper
 ## Backlog
 
 - `*FREQUENCY` e `*BUCKLE` 2D, se forem pedidos; material ortotrópico 2D.
+
+## Correção posterior do hourglass 4R (Fase 11c)
+
+Na Fase 11c, o coeficiente de hourglass comum a CPS4R, CPE4R e CAX4R (src/fc_plane2d.py) foi corrigido de λ+2μ para E, conforme hgstiffness.f do CCX 2.23. As tabelas acima registram a validação original da F11b.
+
+Na viga em balanço 10×2, a diferença da flecha em relação ao CCX caiu de 21,22% (−0,3922007 contra −0,4978702 mm) para 0,080% (−0,4982675 mm) em CPS4R, e de 20,94% para menos de 0,001% em CPE4R. A flexão em CPS4R tem teste permanente em tests/test_phase11c_cax.py. Na reclassificação do pacote oficial, nenhum deck aprovado regrediu; o pacote não contém decks CPS4R/CPE4R. CAX estático linear foi implementado na F11c. Detalhes em docs/Fases/FASE_11c_CAX.md.

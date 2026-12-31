@@ -112,7 +112,9 @@ def cax_element(et, xy, E, nu, rho=0.0, edge_pressure=None, body=None, need_mass
                 raise ValueError("aresta %s inexistente em %s" % (face, et))
             en = edges[k]
             quad_edge = len(en) == 3
-            g, w = _g1(3 if quad_edge else 2)
+            # CAX4R: o CCX expande em C3D8R e integra a pressao com 1 ponto (e_c3d.f).
+            # Em aresta linear com pressao uniforme a resultante e preservada.
+            g, w = _g1(3 if quad_edge else (1 if et == "CAX4R" else 2))
             for s, ww in zip(g, w):
                 if quad_edge:
                     Ne = np.array([0.5 * s * (s - 1), 0.5 * s * (s + 1), 1 - s * s])
