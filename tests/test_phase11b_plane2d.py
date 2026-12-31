@@ -182,3 +182,58 @@ def test_refuse_mixed_plane_and_solid(tmp_path):
     txt = quad_deck("CPS4").replace("*MATERIAL", "*ELEMENT, TYPE=C3D8, ELSET=E3\n9, 1, 2, 3, 4, 1, 2, 3, 4\n*MATERIAL", 1)
     r, out = cli_text(tmp_path, txt, "mix")
     _refused(r, out, "mistura")
+
+
+def _load_plane2d_synth():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("plane2d_synth", ROOT / "tests" / "plane2d_synth.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# Malha 4 x 2 corrigida: somente os 37 nos usados pelos 8 elementos de serendipidade.
+# Comparacao com CCX 2.23 no mesmo deck. D9: 5% entre a formulacao 2D nativa e o CCX expandido.
+@pytest.mark.parametrize("et", ["CPS8", "CPS8R", "CPE8", "CPE8R"])
+@pytest.mark.parametrize("load", ["trac", "press", "grav"])
+def test_q8_mesh_analytical_and_ccx(tmp_path, et, load):
+    name = et.lower() + "_" + load
+    txt, nodes, els = _load_plane2d_synth().serendipity_deck(
+        et, 4, 2, grav=load == "grav", pressure=load == "press")
+    used = {n for c in els for n in c}
+    declared = set()
+    for ln in txt.splitlines()[1:]:
+        if ln.startswith("*"):
+            break
+        declared.add(int(ln.split(",")[0]))
+    assert declared == used == set(nodes)
+    assert len(nodes) == 37 and len(els) == 8
+
+    if load == "trac":
+        forces = txt.split("*CLOAD\n", 1)[1].split("*NODE PRINT", 1)[0]
+        total = sum(float(ln.split(",")[2]) for ln in forces.splitlines())
+        assert total == pytest.approx(100.0 * 0.5 * 4.0, rel=1e-10)
+    r, out = cli_text(tmp_path, txt, name)
+    assert r.returncode == 0, r.stdout
+    assert list(out.glob("*plane2d.vtu")), "VTU ausente"
+    man = json.loads((out / "run_manifest.json").read_text())
+    assert man["status"] == "ok"
+    got = read_u(out, name)
+    ref = read_ref(FIX / "q8" / (name + ".dat.ref"))
+    assert set(got) == set(ref) == set(nodes)
+
+    if load != "grav":
+        E, nu, sig = 210000.0, 0.3, 100.0
+        if et.startswith("CPS"):
+            exx, eyy = sig / E, -nu * sig / E
+        else:
+            exx = sig * (1 - nu * nu) / E
+            eyy = -nu * (1 + nu) * sig / E
+        exact = {n: (exx * x, eyy * y) for n, (x, y) in nodes.items()}
+        assert rel_err(got, exact) <= 1e-6, (name, rel_err(got, exact))
+        # O .dat do CCX imprime 6 casas decimais em notacao cientifica.
+        assert rel_err(ref, exact) <= 0.05, (name, "CCX", rel_err(ref, exact))
+
+    err = rel_err(got, ref)
+    print("Q8 %s erro CCX=%.8g" % (name, err))
+    assert err <= 0.05, (name, err)

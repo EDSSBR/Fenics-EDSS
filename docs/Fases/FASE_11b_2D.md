@@ -1,6 +1,6 @@
 # Fase 11b — elementos 2D de estado plano (CPS/CPE)
 
-Ponto salvo em 30/12/2026, branch local `fase11b`, base `fase11` `fcf236b` (dev `1cbf031`, F0–F10 e F11a). Sem push e sem merge. A árvore principal continua em `dev`.
+Integração em 30/12/2026, branch local `fase11b`, rebaseada sobre `dev` `f8ee43c` (F0–F11a). Pronta para validação do Luiz. Sem push e sem merge. A árvore principal continua em `dev`.
 
 ## Escopo implementado
 
@@ -54,7 +54,34 @@ Decks sintéticos (retângulo 10×4, espessura 0,5, E = 210000, ν = 0,3), erro 
 | CPE4R | 7,7e-6 % | 7,7e-6 % | 0,552 % |
 | CPE6 | 3,8e-6 % | 7,7e-6 % | 2,9e-5 % |
 
-CPS8, CPS8R, CPE8 e CPE8R sintéticos: o gerador criou nós centrais de serendipidade não usados (11, 13, 15, 17, 29, 31, 33, 35) e o sistema fica singular (exit 2, mensagem explícita). Defeito do gerador, não do solver: os decks oficiais CPS8R (planestress) e CPE8 (planestrain2) foram aprovados, e o teste da fase cobre Q8/Q8R de um elemento contra a solução analítica.
+### Malha Q8/Q8R corrigida
+
+O gerador de CPS8, CPS8R, CPE8 e CPE8R criava os nós centrais da grade (11, 13, 15, 17, 29, 31, 33, 35), não usados pelos elementos de serendipidade, tornando o sistema singular. Agora `tests/plane2d_synth.py` grava somente os nós usados: 8 elementos e 37 nós na malha 4 × 2. Também foi corrigida a integração de Simpson da tração por CLOAD: o coeficiente era o dobro do correto; a carga total agora é 100 × 0,5 × 4 = 200.
+
+Erro relativo máximo de U nos 37 nós, pela CLI:
+
+| Elemento | Tração: analítico | Tração: CCX | Pressão: analítico | Pressão: CCX | Gravidade: CCX |
+|---|---:|---:|---:|---:|---:|
+| CPS8 | 7,25e-13 | 1e-07 | 1,77e-14 | 1e-07 | — | 0,000112 |
+| CPS8R | 7,49e-13 | 1e-07 | 5,46e-15 | 1e-07 | — | 0,000106 |
+| CPE8 | 7,13e-13 | 7,69e-08 | 3,33e-15 | 7,69e-08 | — | 2,92e-07 |
+| CPE8R | 7,44e-13 | 7,69e-08 | 1,28e-14 | 7,69e-08 | — | 2,5e-07 |
+
+As referências do CCX 2.23 estão em `tests/fixtures/f11b/q8/`. Na tração e na pressão, a solução analítica é a de tração uniforme (CPS e CPE). Em gravidade, a maior diferença contra o CCX é 0,0112%, dentro dos 5% da D9 para formulações diferentes.
+
+## Coordenadas omitidas em `*NODE`
+
+A F11a recusava coordenadas omitidas até implementar a leitura correta. A F11b passou a lê-las como zero, como o CCX. Um nó sem identificador continua recusado com exit 2. O teste da F11a foi atualizado para verificar esses dois comportamentos.
+
+## Classificação completa após o rebase
+
+| Conjunto | Total | APROVADO | RECUSADO | FALHA | ACEITO SILENCIOSO |
+|---|---:|---:|---:|---:|---:|
+| Exemplos 0011–0087 | 77 | 15 | 62 | 0 | 0 |
+| Pacote oficial, base F11a (`f8ee43c`) | 638 | 73 | 565 | 0 | 0 |
+| Pacote oficial, F11b | 638 | 79 | 559 | 0 | 0 |
+
+Nenhum deck aprovado anteriormente regrediu. Seis decks passaram de RECUSADO para APROVADO: `planestrain`, `planestrain2`, `planestress`, `planestress2`, `planestress3` e `beam10p` (C3D10, por causa da leitura de coordenadas omitidas; erro 5,67e-8). Dos 79 aprovados do pacote, 67 foram comparados com o `.dat.ref`; nos exemplos, 14 de 15. `rot1` e `rot2` continuam comparados com Euler-Bernoulli. Tabelas completas: `docs/Fases/FASE_11b_suite_oficial.csv` e `docs/Fases/FASE_11b_exemplos.csv`.
 
 ## Classificação dos 16 decks CPS/CPE
 
@@ -74,23 +101,22 @@ APROVADO 5, RECUSADO 11, FALHA 0, ACEITO SILENCIOSO 0.
 | scheibe | RECUSADO | *SOLIDSECTION / *RIGIDBODY não reconhecidos, NLGEOM |
 | spring4 | RECUSADO | *SPRING, *FREQUENCY, BOUNDARY DOF 3 |
 
-Esta classificação é a dos 16 decks, feita antes do encerramento. O pacote oficial inteiro não foi reclassificado neste ponto salvo.
+Os mesmos 16 decks mantiveram essas classes na reclassificação do pacote oficial inteiro.
 
 ## Testes
 
-`tests/test_phase11b_plane2d.py`, pela CLI: 28 passaram. Cobre os quatro decks oficiais com .dat.ref, S33 de CPE, tração uniaxial analítica (CLOAD e pressão) em CPS4, CPS4R, CPS8, CPS8R, CPE4, CPE4R, CPE8 e CPE8R, coordenada omitida, e recusas D1 (CAX, NLGEOM, FREQUENCY, DOF 3, contato, mistura plano+sólido) com exit 2, solver_run falso e sem VTU.
+`tests/test_phase11b_plane2d.py`, pela CLI: 40 passaram, incluindo 12 casos da malha Q8/Q8R. Cobre os quatro decks oficiais com .dat.ref, S33 de CPE, tração uniaxial analítica (CLOAD e pressão) em CPS4, CPS4R, CPS8, CPS8R, CPE4, CPE4R, CPE8 e CPE8R, coordenada omitida, e recusas D1 (CAX, NLGEOM, FREQUENCY, DOF 3, contato, mistura plano+sólido) com exit 2, solver_run falso e sem VTU.
 
 Regressão 0001–0008 contra `/home/valdir/mike-tmp/mdf24/reg`: os 8 exemplos saíram com exit 0 e arquivos VTU/VTK/CSV idênticos byte a byte.
 
-Rodas (ALWHEEL-STATIC-02, DEMO-RODAGEN-STATIC-02) e suíte completa de testes não foram executadas neste ponto salvo.
+Suíte completa: **486 passed**, com o worktree montado em `/app` e `--basetemp=/home/valdir/mike-tmp/f11b-work/pytest-tmp`.
+
+Rodas (`--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10`): ALWHEEL-STATIC-02 = **1.5246356158785555**; DEMO-RODAGEN-STATIC-02 = **0.35310747627628364**. Ambas exatamente iguais às referências.
 
 ## Fora do escopo, recusado com exit 2 (D1)
 
 CAX (F11c); `*FREQUENCY` e `*BUCKLE` 2D; NLGEOM; contato e TIE; térmico, temperatura e expansão; `*EQUATION`, `*MPC`, `*RIGID BODY`, molas; material não isotrópico e hiperelástico; mistura de tipos; OFFSET ≠ 0 e NODAL THICKNESS; DSLOAD e cargas de face fora de P1–P4; DOF fora de 1–2; z não nulo; pré-tensão.
 
-## Falta
+## Backlog
 
-- Reclassificar o pacote oficial inteiro e confirmar que nenhum deck antes aprovado regrediu.
-- Rodas ALWHEEL-STATIC-02 e DEMO-RODAGEN-STATIC-02 e a suíte completa de testes.
-- Corrigir o gerador sintético de Q8/Q8R (nós centrais não usados) e comparar esses tipos com o CCX em gravidade.
 - `*FREQUENCY` e `*BUCKLE` 2D, se forem pedidos; material ortotrópico 2D.

@@ -99,10 +99,23 @@ def test_inc_sufficient_is_honored_not_recorded_as_ignored(tmp_path, step):
 
 
 @pytest.mark.parametrize("replacement", ["1, 0., 0.\n", "1, 0., 0.,\n"])
-def test_node_omitted_coordinate_refused(tmp_path, replacement):
+def test_node_omitted_coordinate_is_zero_like_ccx(tmp_path, replacement):
+    # F11b implementa a leitura que havia ficado no backlog da F11a: omitida = 0.
+    from inp_parser import parse_inp
     text = CUBE.replace("1, 0., 0., 0.\n", replacement, 1)
+    p = tmp_path / "parse.inp"
+    p.write_text(text)
+    node = parse_inp(str(p)).nodes[1]
+    assert (node.x, node.y, node.z) == (0.0, 0.0, 0.0)
     r, out = cli(tmp_path, text + "*STEP\n*STATIC\n*END STEP\n")
-    assert_refused(r, out, "L2", "*NODE", "coordenada")
+    assert r.returncode == 0, r.stdout
+    assert json.loads((out / "run_manifest.json").read_text())["status"] == "ok"
+
+
+def test_node_without_id_refused(tmp_path):
+    text = CUBE.replace("1, 0., 0., 0.\n", ", 0., 0., 0.\n", 1)
+    r, out = cli(tmp_path, text + "*STEP\n*STATIC\n*END STEP\n")
+    assert_refused(r, out, "L2", "*NODE", "sem numero")
 
 
 def test_nlgeom_constraint_refusal_names_line(tmp_path):
