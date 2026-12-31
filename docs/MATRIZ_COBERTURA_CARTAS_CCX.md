@@ -127,7 +127,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
-| `*CLOAD` | parcial; F11a: momento de flexão concentrado em viga nativa e força transversal em B31 de um único elemento recusados (diferença > 5% contra o CCX) | existente | 0001 - Beam_2elem |
+| `*CLOAD` | parcial; F11a: momento de flexão concentrado em viga nativa aceito com aviso de diferença conhecida em relação ao CCX (D4); força transversal em B31 de um único elemento recusada (diferença > 5% contra o CCX) | existente | 0001 - Beam_2elem |
 | `*DLOAD` | parcial (`P1..P6`, `GRAV`, `CENTRIF` + `AMPLITUDE` sem NLGEOM) | 1 (concluída); seguidora em 8 | 0012 - DLOAD_achtelc |
 | `*DSLOAD` | parcial (pressão `P` em superfície `ELEMENT` + `OP`/`AMPLITUDE`, sem NLGEOM) | 1 (concluída); seguidora em 8 | 0014 - DSLOAD_beamd3 |
 | `*AMPLITUDE` | suportada em estática linear, `NLGEOM` e `*PLASTIC` (`STEP TIME`/`TOTAL TIME`, `SHIFTX`/`SHIFTY`) | 1 e 8 (concluídas) | 0015 - AMPLITUDE_FRICTION_friction3 |

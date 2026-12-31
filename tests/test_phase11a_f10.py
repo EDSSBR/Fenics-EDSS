@@ -105,10 +105,52 @@ def beam(etype="B32", ne=2, step="*STATIC\n*CLOAD\n{tip}, 4, 10.\n"):
     return "\n".join(lines) + "\n" + step.format(tip=nn) + "*END STEP\n"
 
 
+@pytest.mark.parametrize("etype", ["B31", "B32"])
 @pytest.mark.parametrize("dof", [5, 6])
-def test_beam_bending_moment_refused(tmp_path, dof):
-    r, out = cli(tmp_path, beam(step="*STATIC\n*CLOAD\n{tip}, %d, 10.\n" % dof))
-    assert_refused(r, out, "*CLOAD", "DOF=%d" % dof, "momento de flexao")
+def test_beam_bending_moment_accepted_with_warning(tmp_path, etype, dof):
+    r, out = cli(tmp_path, beam(etype, 2, "*STATIC\n*CLOAD\n{tip}, %d, 10.\n" % dof))
+    assert r.returncode == 0, r.stdout
+    warnings = [line for line in r.stdout.splitlines()
+                if "AVISO:" in line and "*CLOAD" in line and "DOF=%d" % dof in line]
+    assert warnings, r.stdout
+    assert "D4" in warnings[0] and "CCX" in warnings[0]
+    assert (out / "run_manifest.json").is_file()
+    assert list(out.glob("*.vtu"))
+    with open(next(out.glob("*_nodal.csv")), newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    inertia = 3.141592653589793 * 10.0 ** 4 / 64.0  # CIRC: o deck informa o diametro
+    exact = 10.0 * 1000.0 ** 2 / (2.0 * 210000.0 * inertia)
+    expected = -exact if dof == 5 else exact
+    assert float(rows[-1]["uz" if dof == 5 else "uy"]) == pytest.approx(expected, rel=1e-6)
+
+
+@pytest.mark.parametrize("name", ["rot1", "rot2"])
+def test_official_rotation_decks_compare_with_euler(tmp_path, name):
+    for fixture in FIXTURES.glob(name + ".*"):
+        shutil.copy2(fixture, tmp_path / fixture.name)
+    r = classify(tmp_path, name)
+    assert r["exit"] == 0, r
+    assert r["class"] == "APROVADO", r
+    assert r["error_dat_ref"] is None
+    assert [x["source"] for x in r["comparisons"]] == ["Euler-Bernoulli (D4)"] * 2
+    assert [x["max_displacement"] for x in r["comparisons"]] == pytest.approx([0.1805996, 0.0451499], abs=5e-8)
+    work = tmp_path / "classification" / name
+    assert "AVISO:" in (work / "cli.log").read_text()
+
+    out = work / "out"
+    manifest = json.loads((out / "run_manifest.json").read_text())
+    nodal = out / (manifest["steps"][1]["output_base"] + "_nodal.csv")
+    with open(nodal, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    # No passo 2, o no 20 esta onde o momento interno e zero.
+    next(row for row in rows if int(row["node_id"]) == 20)["uy"] = "0.001"
+    with open(nodal, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    bad = {"ignored": []}
+    c.classify_euler_moment(bad, *c.euler_moment_comparisons(tmp_path / (name + ".inp"), out, manifest))
+    assert bad["class"] == "ACEITO SILENCIOSO", bad
 
 
 def test_beam_torsion_still_runs(tmp_path):

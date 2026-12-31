@@ -1353,8 +1353,8 @@ def validate_capabilities(model) -> None:
                             transverse = moment - float(moment @ axis) * axis
                             if float(_np.linalg.norm(transverse)) > 1e-12 * float(_np.linalg.norm(moment)):
                                 kind = "momento de flexao concentrado"
-                                details = ("a viga nativa difere em mais de 5% (D9) da viga expandida do CCX "
-                                           "neste tipo de carga (rot1, rot2)")
+                                details = ("diferenca conhecida (D4) em relacao a viga expandida do CCX, que difere da "
+                                           "solucao analitica de Euler-Bernoulli reproduzida pela viga nativa (rot1, rot2)")
                                 break
                     # Um unico elemento B31: caso zerocoeff, diferenca de 33% contra o CCX.
                     if kind is None and int(cl.dof) in (1, 2, 3):
@@ -1387,6 +1387,13 @@ def validate_capabilities(model) -> None:
                             if not before:
                                 before = [l for l in lines_c if l <= st_line or l < model.steps[n_step-1].line]
                             ln = before[0] if before else (lines_c[0] if lines_c else st_line)
+                        if kind == "momento de flexao concentrado":
+                            w_m = "AVISO: L{0}: *CLOAD, parametro DOF={1} no no {2}: {3} aceito em vigas nativas: {4}.".format(
+                                ln or model.steps[0].line, int(cl.dof), nid, kind, details)
+                            model.phase4_warnings = getattr(model, "phase4_warnings", [])
+                            if w_m not in model.phase4_warnings:
+                                model.phase4_warnings.append(w_m)
+                            continue
                         errors.append("L{0}: *CLOAD, parametro DOF={1} no no {2}: {3} nao aceito em vigas nativas: {4}.".format(
                             ln or model.steps[0].line, int(cl.dof), nid, kind, details))
         # Integracao com F6/F8: nao ignorar silenciosamente efeitos ainda nao implementados em cascas/vigas.

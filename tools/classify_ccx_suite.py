@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import os
@@ -1050,6 +1051,10 @@ class Runner:
         ignored = list(manifest.get("ignored_cards") or [])
         rec["ignored"] = ignored
         rec["analyses"] = [s.get("analysis") for s in manifest.get("steps", [])]
+        analytical = euler_moment_comparisons(deck, out, manifest)
+        if analytical is not None:
+            classify_euler_moment(rec, *analytical)
+            return
         refs = self.references(deck, d)
         generated = False
         if not refs:
@@ -1098,6 +1103,97 @@ class Runner:
         rec.update({"class": "APROVADO", "reason": reason})
 
 
+# D4: decks oficiais de momento concentrado, verificados contra Euler-Bernoulli.
+# O hash impede aplicar a solucao a outro deck com o mesmo nome.
+EULER_MOMENT_DECKS = {
+    "rot1": "f14aa9903cb42b662225bd1816d7e4d19bdae0f4769ce44f5c0245dc7391eb7c",
+    "rot2": "03d14f31cfdd3cc5113f6a5a5eddf57b70ce80ff4705cbdee38e8a0e513d2ef2",
+}
+
+
+def euler_moment_comparisons(deck, out, manifest):
+    """Euler-Bernoulli para rot1 e rot2 (D4); None para os demais decks."""
+    deck = Path(deck)
+    expected_hash = EULER_MOMENT_DECKS.get(deck.stem)
+    if expected_hash is None or hashlib.sha256(deck.read_bytes()).hexdigest() != expected_hash:
+        return None
+
+    # u_y = M * xi^2 / (2 E I), com momento puro M no trecho ativo.
+    moment, young, width, height = 1.0e-3, 210000.0, 0.03, 0.015
+    inertia = width * height ** 3 / 12.0
+    nodes = {10: 0.0, 20: 0.2, 30: 0.4, 4: 0.6, 5: 0.8}
+    tolerance = 1.0e-6
+    factor = 1.0
+    units = manifest.get("units_system") or {}
+    if units.get("converted"):
+        from inp_units import FACTORS
+        factor = FACTORS[units["system"]]["length"]
+
+    results, missing = [], []
+    steps = {int(info["step"]): info for info in manifest.get("steps", [])}
+    if set(steps) - {1, 2}:
+        raise ValueError("rot1/rot2: numero inesperado de passos no manifesto")
+    for st in (1, 2):
+        info = steps.get(st)
+        path = Path(out) / (str(info.get("output_base", "")) + "_nodal.csv") if info else None
+        if path is None or not path.is_file():
+            missing.append(st)
+            continue
+        with open(path, newline="") as f:
+            rows = list(csv.DictReader(f))
+        actual = {int(row["node_id"]): [float(row[k]) for k in ("ux", "uy", "uz")] for row in rows}
+        if set(actual) != set(nodes) or len(rows) != len(nodes):
+            missing.append(st)
+            continue
+        errors, maxima = [], []
+        for nid, x in nodes.items():
+            xi = x if st == 1 else max(0.0, x - 0.4)
+            exact = [0.0, moment * xi ** 2 / (2.0 * young * inertia) * factor, 0.0]
+            values = actual[nid]
+            maxima.append(math.sqrt(sum(v * v for v in values)))
+            errors.extend(abs(v - e) for v, e in zip(values, exact))
+        scale = moment * (0.8 if st == 1 else 0.4) ** 2 / (2.0 * young * inertia) * factor
+        error = max(errors) / scale
+        if not math.isfinite(error):
+            error = float("inf")
+        results.append({
+            "step": st, "field": "U", "error": error, "ok": error <= tolerance,
+            "print_precision": error <= tolerance, "tolerance": tolerance,
+            "n": len(errors), "source": "Euler-Bernoulli (D4)",
+            "note": "diferenca conhecida (D4); o CCX expande a viga para solido",
+            "max_displacement": max(maxima), "max_displacement_exact": scale,
+        })
+    return results, missing
+
+
+def classify_euler_moment(rec, comparisons, missing):
+    rec.update({
+        "comparisons": comparisons,
+        "references": {"analytical": "Euler-Bernoulli (D4)"},
+        "reference_generated": False,
+        "error": max((c["error"] for c in comparisons), default=None),
+    })
+    ignored = rec.get("ignored") or []
+    if ignored:
+        desc = "; ".join("L%s *%s: %s (%s)" % (
+            i.get("line"), i.get("keyword"), i.get("reason"), i.get("detail")) for i in ignored)
+        rec.update({"class": "ACEITO SILENCIOSO", "reason": "exit 0 com carta/parametro ignorado: " + desc})
+        return
+    bad = [c for c in comparisons if not c["ok"]]
+    if bad:
+        desc = "; ".join("passo %s U: erro %.4g%%" % (c["step"], 100 * c["error"]) for c in bad)
+        rec.update({"class": "ACEITO SILENCIOSO", "reason": "exit 0, divergente de Euler-Bernoulli (D4): " + desc})
+        return
+    if missing or not comparisons:
+        rec.update({"class": "FALHA", "reason": "exit 0, sem comparacao possivel com Euler-Bernoulli (D4) no(s) passo(s) "
+                    + ", ".join(map(str, missing))})
+        return
+    desc = "; ".join("passo %s: max |U| = %.7f (erro %.3g)" % (
+        c["step"], c["max_displacement"], c["error"]) for c in comparisons)
+    rec.update({"class": "APROVADO",
+                "reason": "U conforme Euler-Bernoulli (D4); " + desc + "; diferenca conhecida em relacao ao CCX"})
+
+
 def dat_report(rec):
     """Erro e descricao da comparacao especificamente com o .dat.ref oficial."""
     refs = rec.get("_refs_paths")
@@ -1130,6 +1226,9 @@ def dat_report(rec):
             status += " (contem %s)" % ", ".join(headers)
     else:
         status = "comparado com %s" % dat[0]["source"]
+    if any(c.get("source") == "Euler-Bernoulli (D4)" for c in comps):
+        rec["dat_ref_status"] = (".dat.ref nao usado como criterio; " if path.is_file() else ".dat.ref ausente; ") + "outra referencia: Euler-Bernoulli (D4)"
+        return
     if other:
         status += "; outra referencia: " + ", ".join(dict.fromkeys(
             ("CCX executado: " if not str(c.get("source", "")).endswith(".ref") else "") + str(c.get("source")) for c in other))

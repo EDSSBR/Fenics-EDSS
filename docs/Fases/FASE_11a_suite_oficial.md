@@ -2,7 +2,7 @@
 
 **Data:** 30/12/2026  
 **Base:** `1cbf031` (`dev`, F0–F10).  
-**Status:** pronta para validação do Luiz; branch local `fase11`.
+**Status:** aprovada com ressalva pelo Luiz em `fcf236b`; ajuste de `rot1` e `rot2` aplicado conforme a condição dele.
 
 ## Método
 
@@ -24,9 +24,9 @@
 | Exemplos 0011–0087, F11a anterior (3bbf2ee) | 77 | 15 | 62 | 0 | 0 |
 | Exemplos 0011–0087, final | 77 | 15 | 62 | 0 | 0 |
 | Pacote oficial, F11a anterior (3bbf2ee) | 638 | 62 | 572 | 4 | 0 |
-| Pacote oficial, final | 638 | 71 | 567 | 0 | 0 |
+| Pacote oficial, final | 638 | 73 | 565 | 0 | 0 |
 
-Dos 71 decks aprovados do pacote oficial, 62 foram comparados com o `.dat.ref`; nos exemplos, 14 de 15. Os demais usam o `.frd.ref` oficial ou uma execução do CCX 2.23, conforme indicado em cada linha.
+Dos 73 decks aprovados do pacote oficial, 62 foram comparados com o `.dat.ref`; nos exemplos, 14 de 15. `rot1` e `rot2` foram comparados com a solução analítica de Euler-Bernoulli (D4). Os demais usam o `.frd.ref` oficial ou uma execução do CCX 2.23, conforme indicado em cada linha.
 
 Entre os decks aprovados do pacote oficial, a diferença ficou acima da precisão de impressão, mas dentro da D9, em: `beamimpdy1.inp` (0.00519%), `beamimpdy2.inp` (0.00518%), `beamlin.inp` (1.14%), `beamnlp.inp` (0.00039%), `beamptrans.inp` (3.77e-05%), `beamt4.inp` (0.175%), `dloadlin20f.inp` (0.000817%), `simplebeampipe1.inp` (1.21%), `simplebeampipe2.inp` (1.21%), `simplebeampipe3.inp` (1.25%), `simplebeampipe4.inp` (0.109%).
 
@@ -45,10 +45,30 @@ Também foram completadas as mensagens de recusa que não citavam linha ou carta
 3. Faixa de frequências (`f_min`/`f_max`) em cascas e vigas nativas não é implementada e agora é recusada com D1.
 4. As recusas da F10 passaram a citar sempre a linha e a carta, inclusive `NLGEOM` (exemplo 0069 `shellnor`, `beamtor` e `rot3`).
 5. Divergências fora da D9 entre a viga nativa e a viga expandida do CCX passaram a recusa D1 antes do solve:
-   - momento de flexão concentrado em `*CLOAD`: `rot1` diferia 5,37% e 6,56%; `rot2`, 5,37% e 9,56%. O Fenics-EDSS reproduz a solução analítica de viga. A torção pura continua aceita. Essa restrição reduz os carregamentos aceitos na F10 e fica para revisão do Luiz;
+   - momento de flexão concentrado em `*CLOAD`: foi recusado inicialmente nesta fase. Após a revisão do Luiz, voltou a ser aceito, com aviso no log; ver **Diferença conhecida (D4)** abaixo;
    - força transversal em viga `B31` de um único elemento: `zerocoeff` diferia 32,94%. Malhas com mais elementos, `B32`/`B32R` e força axial continuam aceitas.
 6. `*NORMAL` oposto ou perpendicular à normal da conectividade: o S4 terminava com exit 3. O CCX 2.23 também não calcula o caso (exit 201, `nonpositive jacobian`). Agora é recusado com exit 2 antes do solve, citando a linha e `*NORMAL`.
-7. Dos 71 decks do pacote oficial com cascas ou vigas, 5 foram aprovados e 66 recusados. Os 7 decks desse tipo nos exemplos foram recusados. Vários decks oficiais de casca omitem coordenadas em `*NODE` (por exemplo, 0044 `shellf2`); enquanto essas coordenadas não forem lidas como zero, continuarão recusados. Outros são recusados por `NLGEOM` ou por saídas não implementadas, como 0012 `achtelc` (`*EL PRINT`, campo `CENT`).
+7. Dos 71 decks do pacote oficial com cascas ou vigas, 7 foram aprovados e 64 recusados (incluindo `rot1` e `rot2` após a revisão do Luiz). Os 7 decks desse tipo nos exemplos foram recusados. Vários decks oficiais de casca omitem coordenadas em `*NODE` (por exemplo, 0044 `shellf2`); enquanto essas coordenadas não forem lidas como zero, continuarão recusados. Outros são recusados por `NLGEOM` ou por saídas não implementadas, como 0012 `achtelc` (`*EL PRINT`, campo `CENT`).
+
+## Diferença conhecida (D4): momento concentrado em viga nativa
+
+Por decisão do Luiz na validação de `fcf236b`, o Fenics-EDSS voltou a aceitar, como na F10, momento concentrado (`*CLOAD` nos DOFs 4–6) em vigas nativas B31/B32. Para momento de flexão, a CLI emite um aviso no log sobre a diferença conhecida em relação à viga expandida do CCX, que difere da solução analítica. A torção pura não gera esse aviso. A recusa de força transversal em `B31` de um único elemento continua.
+
+O harness compara `rot1` e `rot2` com a solução analítica de Euler-Bernoulli, `u_y = M·ξ²/(2·E·I)`, em todos os nós e componentes dos dois passos, com tolerância relativa de 1e-6. A exceção só se aplica aos decks oficiais, identificados pelo SHA-256. Se o resultado divergir, o deck é classificado como **ACEITO SILENCIOSO**.
+
+| Deck | Passo 1: máx. deslocamento | Passo 2: máx. deslocamento | Referência |
+|---|---:|---:|---|
+| `rot1` | 0,1805996 | 0,0451499 | Euler-Bernoulli (D4) |
+| `rot2` | 0,1805996 | 0,0451499 | Euler-Bernoulli (D4) |
+
+O Fenics-EDSS reproduz a solução analítica. O CCX difere dessa solução em −5,1%, −6,2% e +10,6% e apresenta deslocamento onde o momento interno é zero (no passo 2, entre os nós 10 e 30).
+
+Após a revisão, somente `rot1` e `rot2` foram reclassificados, para poupar o uso. As contagens foram atualizadas com esses dois decks; o pacote inteiro e as rodas não foram executados novamente. O registro salvo de rot3 ainda cita a antiga recusa de momento; esse deck continua recusado por *STEP, NLGEOM.
+
+## Backlog
+
+- `beamt4`: a diferença de 0,175% vem de E(T) e ν(T) avaliados na média nodal do elemento. No C3D20R, o CCX avalia em cada ponto de integração com a temperatura interpolada (`e_c3d.f`). Corrigir como foi feito na F6 para a expansão térmica.
+- CSV do harness: mostrar a coluna de erro ao lado da coluna de classe, porque "aprovado" aceita diferenças dentro da D9 que passam da precisão de impressão.
 
 ## CFD e eletromagnetismo (D3)
 
@@ -84,6 +104,8 @@ Falhas restantes: nenhuma.
 - Suíte completa, com a pasta params montada em /app/params: **441 passed, 0 failed**, incluindo os novos testes de tests/test_phase11a_f10.py.
 - Regressão dos exemplos 0001–0008: os 8 terminaram com exit 0, e todos os arquivos VTU/VTK/CSV ficaram idênticos byte a byte às referências.
 - Rodas (--profile fc --units mm-N-MPa-t-s --solver cg-gamg --rtol 1e-10): ALWHEEL-STATIC-02 = 1.5246356158785555; DEMO-RODAGEN-STATIC-02 = 0.35310747627628364. Ambas exatamente iguais às referências.
+
+- Após o ajuste de rot1 e rot2: suíte completa **445 passed, 0 failed**. Regressão dos exemplos 0001–0008: os 8 terminaram com exit 0 e arquivos VTU/VTK/CSV idênticos byte a byte às referências. Harness executado somente em rot1 e rot2: 2 APROVADO. As rodas não foram executadas novamente nesta atualização.
 
 ## Exemplos 0011–0087
 
@@ -685,8 +707,8 @@ Dados também em [FASE_11a_suite_oficial.csv](FASE_11a_suite_oficial.csv).
 | ringfcontact3.inp | C3D20; `*TRANSFORM` `*SURFACE` `*TIE` `*CYCLIC SYMMETRY MODEL` `*CONTACT PAIR` `*SURFACE INTERACTION` `*SURFACE BEHAVIOR` … | RECUSADO | - L1330: parametro 'CYCLIC SYMMETRY' de *TIE nao implementado no FenicsEDSS. Cartao: *TIE,CYCLIC SYMMETRY,NAME=Tin / - L1332: *CYCLIC SYMMETRY MODEL nao implementado no FenicsEDSS. Cartao: *CYCLIC SYMMETRY MODEL,N=12,NGRAPH=1,TIE=Tin,ELSET=Ein / - L1334: para… | — | — |
 | ringfcontact4.inp | C3D20; `*TRANSFORM` `*SURFACE` `*TIE` `*CYCLIC SYMMETRY MODEL` `*CONTACT PAIR` `*SURFACE INTERACTION` `*SURFACE BEHAVIOR` … | RECUSADO | - L1330: parametro 'CYCLIC SYMMETRY' de *TIE nao implementado no FenicsEDSS. Cartao: *TIE,CYCLIC SYMMETRY,NAME=Tin / - L1332: *CYCLIC SYMMETRY MODEL nao implementado no FenicsEDSS. Cartao: *CYCLIC SYMMETRY MODEL,N=12,NGRAPH=1,TIE=Tin,ELSET=Ein / - L1334: para… | — | — |
 | ringfcontact5.inp | C3D20; `*TRANSFORM` `*SURFACE` `*TIE` `*CYCLIC SYMMETRY MODEL` `*SURFACE INTERACTION` `*SURFACE BEHAVIOR` `*FRICTION` … | RECUSADO | - L1330: parametro 'CYCLIC SYMMETRY' de *TIE nao implementado no FenicsEDSS. Cartao: *TIE,CYCLIC SYMMETRY,NAME=Tin / - L1332: *CYCLIC SYMMETRY MODEL nao implementado no FenicsEDSS. Cartao: *CYCLIC SYMMETRY MODEL,N=12,NGRAPH=1,TIE=Tin,ELSET=Ein / - L1334: para… | — | — |
-| rot1.inp | B32; `*DENSITY` `*BEAM SECTION` `*BOUNDARY` `*STATIC` `*CLOAD` | RECUSADO | - L26: *CLOAD, parametro DOF=6 no no 5: momento de flexao concentrado nao aceito em vigas nativas: a viga nativa difere em mais de 5% (D9) da viga expandida do CCX neste tipo de carga (rot1, rot2). | — | — |
-| rot2.inp | B32; `*DENSITY` `*BEAM SECTION` `*BOUNDARY` `*STATIC` `*CLOAD` | RECUSADO | - L26: *CLOAD, parametro DOF=6 no no 5: momento de flexao concentrado nao aceito em vigas nativas: a viga nativa difere em mais de 5% (D9) da viga expandida do CCX neste tipo de carga (rot1, rot2). / - L33: *CLOAD, parametro DOF=6 no no 30: momento de flexao… | — | — |
+| rot1.inp | B32; `*DENSITY` `*BEAM SECTION` `*BOUNDARY` `*STATIC` `*CLOAD` | APROVADO | U conforme Euler-Bernoulli (D4); passo 1: max U = 0.1805996 (erro 2.91e-12); passo 2: max U = 0.0451499 (erro 2.3e-13); diferenca conhecida em relacao ao CCX | — | Euler-Bernoulli (D4) (2.91e-10%) |
+| rot2.inp | B32; `*DENSITY` `*BEAM SECTION` `*BOUNDARY` `*STATIC` `*CLOAD` | APROVADO | U conforme Euler-Bernoulli (D4); passo 1: max U = 0.1805996 (erro 2.91e-12); passo 2: max U = 0.0451499 (erro 2.03e-12); diferenca conhecida em relacao ao CCX | — | Euler-Bernoulli (D4) (2.91e-10%) |
 | rot3.inp | B32; `*DENSITY` `*BEAM SECTION` `*BOUNDARY` `*STATIC` `*CLOAD` | RECUSADO | - L25: *STEP, parametro NLGEOM: Passo 1: NLGEOM em cascas/vigas nao implementado na Fase 10 (apenas analise linear). / - L32: *STEP, parametro NLGEOM: Passo 2: NLGEOM em cascas/vigas nao implementado na Fase 10 (apenas analise linear). / - L27: *CLOAD, parame… | — | — |
 | rot4.inp | S8R; `*BOUNDARY` `*SHELL SECTION` `*NODAL THICKNESS` `*STATIC` `*CLOAD` | RECUSADO | L26: *NODE com campo de coordenada omitido (21, 7.50000e-01, 1.00000e+00, ,0.00000e+00); parametro: coordenadas x, y, z. Informe as tres coordenadas no FenicsEDSS. | — | — |
 | rotor.inp | C3D20R; `*BOUNDARY` `*DENSITY` `*STATIC` `*DLOAD` `*FREQUENCY` `*COMPLEX FREQUENCY` | RECUSADO | - L3487: parametro 'TOTALS' de *EL PRINT nao implementado no FenicsEDSS. Cartao: *el print,elset=Edisk,TOTALS=ONLY / - L3490: parametro 'perturbation' de *STEP nao implementado no FenicsEDSS. Cartao: *step,perturbation / - L3495: parametro 'perturbation' de *… | — | — |
