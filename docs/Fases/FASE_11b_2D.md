@@ -37,7 +37,13 @@ Decks oficiais (classificação cls3, só os 16 decks CPS/CPE):
 | planestress2 | CPS8R | CCX .frd (o .dat.ref só tem S) | 8,46e-6 | APROVADO |
 | planestress3 | CPS4 | .dat.ref | 2,344% | APROVADO (D9 ≤ 5%) |
 
-planestress3: Fenics nó 5 (0,05412659; 0,01724138) contra CCX (0,05288692; 0,01639336). Uma camada C3D8 equivalente sem os MPCs de plano, rodada no CCX, reproduz o resultado CPS4 do Fenics. A diferença é da expansão do CCX, não de erro de montagem, e fica dentro de 5%.
+planestress3: Fenics nó 5 (0,05412659; 0,01724138) contra CCX (0,05288692; 0,01639336). Uma camada C3D8 equivalente sem os MPCs de plano, rodada no CCX, reproduz o resultado do próprio CCX: nó 5 (0,05288692; 0,01639336). A expansão acopla a deformação de espessura entre elementos vizinhos. O CPS4 nativo é igual a um C3D8 condensado (1e-6).
+
+Conforme a verificação do Luiz, com o refino da malha:
+- a diferença do planestress3 cai de 2,71% para 0,056%;
+- a diferença do gravity CPS3 cai de 1,93% para 0,16%;
+- os demais casos ficam abaixo de 0,02%;
+- o ux da ponta fica entre 0,1% e 0,2% de ρgL²/2E.
 
 Analítico: planestress, tração uniforme, ux = 4,761905e-4 em x = 1 e sxx = 100 (E = 210000). planestrain, syy = 100, uy = 4,333333e-4. No VTU de planestrain, S = (−2,4e-15; 100; 30; …), ou seja S33 = 0,3·(S11+S22).
 
