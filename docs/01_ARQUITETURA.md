@@ -384,7 +384,7 @@ Levantamento feito em 31/12/2026 nos metadados dos pacotes e nos arquivos de lic
 | PETSc, petsc4py | 3.25.1 | BSD-2-Clause | álgebra linear |
 | SLEPc, slepc4py | 3.25.1 | BSD-2-Clause (arquivo `LICENSE.md` do SLEPc) | modal e flambagem |
 | mpi4py | 4.1.2 | BSD-3-Clause | MPI |
-| MPICH | 5.0.1 | arquivo de licença não encontrado na imagem | MPI |
+| MPICH | 5.0.1 | licença permissiva do MPICH, estilo BSD (SPDX `mpich2`); o arquivo `COPYRIGHT` não está na imagem e foi obtido da tag oficial `v5.0.1`, em [licenses/MPICH-COPYRIGHT.txt](../licenses/MPICH-COPYRIGHT.txt) | MPI |
 | numpy | 2.4.6 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | arrays |
 | scipy | 1.17.1 | BSD (classificador "BSD License") | álgebra esparsa |
 | pytest | 9.0.3 | MIT | só testes |
@@ -398,7 +398,7 @@ Levantamento feito em 31/12/2026 nos metadados dos pacotes e nos arquivos de lic
 **O que isso significa, em linguagem simples**
 
 - **LGPL (DOLFINx, FFCx, UFL):** permite usar as bibliotecas num produto comercial. O Fenics-EDSS apenas importa essas bibliotecas e não as modifica nem as copia. Se um dia a EDSS distribuir a imagem ou um pacote com elas, precisa manter os avisos de licença e permitir que o usuário troque a biblioteca LGPL por outra versão (na prática, basta não impedir a substituição dentro da imagem). Como o código da EDSS fica fora da imagem e é montado em `/app`, ele não se mistura com essas bibliotecas.
-- **MIT e BSD (Basix, PETSc, SLEPc, mpi4py, numpy, scipy):** exigem apenas manter o aviso de copyright e a licença quando se redistribui.
+- **MIT e BSD (Basix, PETSc, SLEPc, mpi4py, numpy, scipy) e a licença permissiva do MPICH:** exigem apenas manter o aviso de copyright e a licença quando se redistribui.
 - **GPL do CalculiX:** o ccx roda como programa separado, em outra imagem, só para gerar resultados de referência. O solver do Fenics-EDSS não contém código do CalculiX nem se liga a ele; usa o formato de arquivo `.inp` e compara resultados. Por isso a GPL do CCX não se estende ao código da EDSS. Os decks de teste copiados da suíte do CalculiX permanecem no repositório com o aviso GPL-2.0. Se algum dia código do CCX for reaproveitado, a GPL passa a valer para esse código.
 - **gmsh (GPLv2+):** o solver não o importa nem o chama, e ele foi removido na imagem derivada `edss/fenicsx:dev-nogmsh`. As camadas herdadas da imagem de origem ainda contêm os arquivos antigos; ver [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 - **Código da EDSS:** proprietário. O uso, a cópia, a modificação e a distribuição dependem de contrato escrito com a EDSS, sem restringir os direitos dos componentes de terceiros ([LICENSE](../LICENSE)).

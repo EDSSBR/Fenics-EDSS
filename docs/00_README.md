@@ -21,7 +21,7 @@ Mapa da documentação, na ordem de leitura. Revisão de 31/12/2026: planos, mem
 |---|---|---|
 | [LICENSE](../LICENSE) | licença proprietária da EDSS para o código próprio | para saber as condições de uso |
 | [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | componentes de terceiros, origem dos exemplos do CalculiX e checklist de distribuição | antes de entregar o solver a um cliente |
-| [licenses/](../licenses/) | textos oficiais da LGPL-3.0, GPL-3.0 e GPL-2.0 | junto com os avisos de terceiros |
+| [licenses/](../licenses/) | textos oficiais da LGPL-3.0, GPL-3.0 e GPL-2.0 e o `COPYRIGHT` do MPICH | junto com os avisos de terceiros |
 | [examples/LICENSE_CALCULIX_EXAMPLES.md](../examples/LICENSE_CALCULIX_EXAMPLES.md) | aviso GPL-2.0 dos exemplos provenientes do CalculiX | ao usar ou entregar os exemplos |
 
 ## Histórico
