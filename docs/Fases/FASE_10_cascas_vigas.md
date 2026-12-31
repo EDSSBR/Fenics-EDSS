@@ -1,7 +1,7 @@
 # Fase 10 — Cascas e Vigas Nativas no FEniCS (D4)
 
 **Data:** 30/12/2026  
-**Branch:** `fase10` (criada a partir de `607bbbb`; rebaseada sobre `dev` `b9e89b0`, preservando F6 térmica, F7 dinâmica e F8 não linear)  
+**Branch:** `fase10` (criada a partir de `607bbbb`; rebaseada sobre `dev` `3e1e978`, preservando F6 térmica, F7 dinâmica, F8 não linear e F9 contato)  
 **Decisões aplicadas:** D1 (recusa estrita antes do solve), D4 (formulação nativa sem expansão para sólido), D8 (unidades mm–N–ton–s), D9 (critério da F10 definido com o Luiz: ≤5% contra a referência analítica ou benchmark).
 
 ---
@@ -32,6 +32,20 @@ O CalculiX 2.23 expande internamente cascas (`S3/S4/S6/S8/S8R`) e vigas (`B31/B3
 
 ---
 
+### 1.1 Convenção de normal e faces da casca
+
+- Sem `*NORMAL`, a normal positiva `e3` segue a regra da mão direita aplicada à ordem dos nós do elemento: `e3 = normalize(g1 × g2)`. Por exemplo, os nós `(0,0,0)`, `(100,0,0)`, `(100,20,0)` e `(0,20,0)`, nessa ordem, dão `+z`. Inverter a ordem dos nós inverte a normal.
+- `*NORMAL` aceita `elemento, nó, nx, ny, nz` ou `nó, nx, ny, nz`. A definição por elemento e nó tem prioridade sobre a definição por nó. Os vetores normalizados disponíveis nos nós do elemento são combinados pela média e normalizados. Se esse vetor aponta para o mesmo lado da normal da conectividade, ele passa a ser `e3`.
+- A **face superior (`S_top`, `von_Mises_top`)** fica em `+t/2` no sentido de `e3`; a **face inferior (`S_bot`, `von_Mises_bot`)** fica em `-t/2`; a superfície média (`S_mid`) fica em zero. O `OFFSET` da seção é zero.
+- Em `*DLOAD`, pressão positiva `P` ou `P1` atua no sentido `+e3`; `P2` positiva atua no sentido `-e3`.
+- Para obter a normal `-z`, o teste usa `*NORMAL` `(0,0,-1)` junto com a conectividade invertida `1, 4, 3, 2`. **Limitação conhecida:** no S4, informar em `*NORMAL` um vetor oposto à normal da conectividade faz o cálculo terminar com `ValueError: Elemento S4 com Jacobiano não positivo` (exit 3). Use `*NORMAL` no mesmo sentido da conectividade.
+- Teste: `tests/test_phase10_shells_beams.py::test_shell_normal_defines_top_bottom_and_pressure`. Um S4 em balanço sob pressão positiva desloca-se no sentido da normal, comprime a face superior e traciona a inferior.
+
+### 1.2 Diferenças conhecidas em relação ao CalculiX
+
+- **S4:** a diferença do S4 contra o CCX depende da malha e das condições de contorno. Nos nossos casos, foi de **+7% e +13%**; no caso S4 16×16 do Luiz, foi de **+0,69%**. Luiz aprovou a física da F10 com essa ressalva. O critério da F10 continua sendo a comparação com soluções analíticas ou benchmarks (≤5%), pois o CCX expande cascas para sólidos.
+- **PIPE em B31:** o Fenics-EDSS aceita e calcula `*BEAM SECTION, SECTION=PIPE` com B31 e emite um aviso no log informando que o CCX só aceita PIPE em B32R e que o deck não roda no CCX. Teste pela CLI: `test_pipe_b31_warns_ccx_incompatibility_cli`.
+
 ## 2. Escopo Recusado Explicitamente (D1, exit 2 antes do solve)
 
 Continuam recusados com mensagem explícita citando carta, parâmetro e linha:
@@ -41,6 +55,7 @@ Continuam recusados com mensagem explícita citando carta, parâmetro e linha:
 - `*MEMBRANE SECTION`;
 - Mistura de casca/viga com elementos sólidos 3D (ou casca + viga no mesmo modelo);
 - `NLGEOM` em cascas e vigas;
+- `*TIE`, `*CONTACT PAIR` e `*CLEARANCE` (implementados na F9 somente para sólidos) em modelos com cascas ou vigas; teste pela CLI: `test_structural_refuses_tie_and_contact_cli`.
 - Materiais ortotrópicos/anisotrópicos ou hiperelásticos em cascas/vigas (apenas `*ELASTIC` isotrópico);
 - Seções de viga fora de `RECT`, `CIRC`, `PIPE` (ex.: `BOX`, `GENERAL`);
 - Procedimentos térmicos/dinâmicos temporais em cascas/vigas (apenas `*STATIC`, `*FREQUENCY`, `*BUCKLE`);
@@ -117,7 +132,21 @@ Conflitos do rebase em src/inp_capabilities.py, src/inp_parser.py e src/run_from
 
 ---
 
+### Verificação após rebase sobre dev 3e1e978 (F9)
+
+Conflitos em `src/inp_capabilities.py`, `src/inp_parser.py` e `docs/PLANO_AGILE_CARTAS_CCX.md`, resolvidos mantendo F6, F7, F8, F9 e F10.
+
+- **Suíte completa no Docker:** **410 passed, 0 failed** (10 testes novos: recusas, aviso de PIPE e convenção de normal).
+- **Regressão exemplos 0001–0008:** 8/8 com exit 0; passos, VTU e reações idênticos à referência do dev com F8 (`mdf24/reg`).
+- **Rodas:** ALWHEEL-STATIC-02 `u_max = 1.5246356158785555`; DEMO-RODAGEN-STATIC-02 (refino) `u_max = 0.35310747627628364`. Ambas idênticas.
+
+---
+
 ## 5. Pendências / Backlog
 
 - Treliças (`T3D2`, `T3D3`), `*NODAL THICKNESS`, `OFFSET != 0`, casca composta (`COMPOSITE`), `*MEMBRANE SECTION`, conexão casca + sólido e `NLGEOM` estrutural permanecem recusados por D1 para fases futuras.
 - Validação final do Luiz e merge da branch `fase10` em `dev`.
+- Incluir `S_mid` no CSV de cascas (atualmente disponível no VTU).
+- Gravar tensões nos pontos da seção de viga (equivalente a `*EL PRINT, S`).
+- Implementar `*TIE` e `*CONTACT PAIR` para cascas e vigas; por enquanto, essas combinações são recusadas.
+- Permitir `*NORMAL` oposto à conectividade da casca ou recusá-lo antes do solve com exit 2.

@@ -1126,6 +1126,19 @@ def validate_capabilities(model) -> None:
 
     # Fase 10: validacoes estritas para cascas e vigas nativas (D1, D4)
     has_shell_el = any(t in SHELL_ELEMENTS for t in types)
+    # Fase 10 + Fase 9: vinculos e contato ainda nao implementados para cascas/vigas (D1).
+    if has_shell_el or any(t in BEAM_ELEMENTS for t in types):
+        for ln_c, header_c in rec.keywords:
+            key_c = normalize_keyword(header_c)
+            if key_c in ("TIE", "CONTACT PAIR", "CLEARANCE"):
+                params_c = [x.strip() for x in keyword_params(header_c)]
+                if not params_c:
+                    params_c = {"TIE": ["ADJUST=YES (padrao)"], "CONTACT PAIR": ["INTERACTION"], "CLEARANCE": ["VALUE"]}[key_c]
+                structural_types_c = sorted({el.type.upper() for el in model.elements.values()} & STRUCTURAL_ELEMENTS)
+                errors.append(
+                    "L{0}: *{1} com cascas/vigas (*ELEMENT, TYPE={2}) nao implementado no FenicsEDSS "
+                    "(somente elementos solidos). Parametro: {3}. Cartao: {4}".format(
+                        ln_c, key_c, "/".join(structural_types_c), ", ".join(params_c), header_c.strip()))
     has_beam_el = any(t in BEAM_ELEMENTS for t in types)
     has_solid_el = any(t in SOLID_ELEMENTS for t in types)
     if (has_shell_el or has_beam_el) and has_solid_el:
@@ -1208,6 +1221,18 @@ def validate_capabilities(model) -> None:
             for cl in st.loads:
                 if cl.dof not in (1, 2, 3, 4, 5, 6):
                     errors.append("*CLOAD em cascas/vigas aceita apenas DOFs 1..6 (recebido DOF {0} no no {1}).".format(cl.dof, cl.node))
+
+    if not errors:
+        for bm in getattr(model, "beam_sections", []):
+            if bm.section != "PIPE":
+                continue
+            el_ids = next((v for k, v in model.elsets.items() if k.upper() == bm.elset.upper()), [])
+            if any(int(eid) in model.elements and model.elements[int(eid)].type.upper() == "B31" for eid in el_ids):
+                w = ("AVISO: L{0}: *BEAM SECTION, SECTION=PIPE, ELSET={1}: o Fenics-EDSS aceita e calcula "
+                     "PIPE em B31, mas o CCX so aceita PIPE em B32R; este deck nao roda no CCX.").format(bm.line, bm.elset)
+                model.phase4_warnings = getattr(model, "phase4_warnings", [])
+                if w not in model.phase4_warnings:
+                    model.phase4_warnings.append(w)
 
     if errors:
         raise InpNotImplementedError("O FenicsEDSS recusou o .inp:\n- " + "\n- ".join(errors))

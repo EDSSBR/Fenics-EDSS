@@ -558,3 +558,118 @@ def test_structural_refuses_cross_phase_features_cli(tmp_path, case, material_ex
     text = proc.stdout + proc.stderr
     assert card in text and "cascas/vigas" in text, text
     assert not list((tmp_path / "out").glob("**/*.vtu"))
+
+
+@pytest.mark.parametrize("etype", ["S4", "B31"])
+@pytest.mark.parametrize("case", ["tie", "contact", "clearance"])
+def test_structural_refuses_tie_and_contact_cli(tmp_path, etype, case):
+    import json
+    import subprocess
+
+    if etype == "S4":
+        mesh = "*NODE\n1,0,0,0\n2,10,0,0\n3,10,10,0\n4,0,10,0\n*ELEMENT, TYPE=S4, ELSET=EALL\n1,1,2,3,4\n"
+        section = "*SHELL SECTION, ELSET=EALL, MATERIAL=M\n2.0\n"
+    else:
+        mesh = "*NODE\n1,0,0,0\n2,10,0,0\n3,20,0,0\n4,30,0,0\n*ELEMENT, TYPE=B31, ELSET=EALL\n1,1,2\n2,3,4\n"
+        section = "*BEAM SECTION, ELSET=EALL, MATERIAL=M, SECTION=RECT\n10,20\n0,0,1\n"
+
+    deck = mesh + "*NSET, NSET=NFIRST\n1,2\n*NSET, NSET=NLAST\n3,4\n"
+    deck += "*MATERIAL, NAME=M\n*ELASTIC\n210000,0.3\n" + section
+    deck += "*BOUNDARY\n1,1,6\n*SURFACE, NAME=Sslav, TYPE=NODE\nNFIRST, 1\n*SURFACE, NAME=Smast, TYPE=NODE\nNLAST, 1\n"
+    interaction = "*TIE, NAME=T1, ADJUST=NO\nSslav, Smast\n"
+    expected = [("*TIE", "NAME=T1"), ("*TIE", "ADJUST=NO")]
+    if case != "tie":
+        deck += "*SURFACE INTERACTION, NAME=SI1\n*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR\n100000.,1.e-6,1.e-6\n"
+        interaction = "*CONTACT PAIR, INTERACTION=SI1, TYPE=NODE TO SURFACE\nSslav, Smast\n"
+        expected = [("*CONTACT PAIR", "INTERACTION=SI1"), ("*CONTACT PAIR", "TYPE=NODE TO SURFACE")]
+    if case == "clearance":
+        deck += interaction + "*CLEARANCE, MASTER=Smast, SLAVE=Sslav, VALUE=0\n*STEP\n*STATIC\n*END STEP\n"
+        expected.append(("*CLEARANCE", "VALUE=0"))
+    else:
+        deck += interaction + "*STEP\n*STATIC\n*END STEP\n"
+
+    inp = tmp_path / "refuse.inp"
+    inp.write_text(deck, encoding="utf-8")
+    out = tmp_path / "out"
+    proc = subprocess.run(
+        [sys.executable, "-B", os.path.join(REPO, "src", "run_from_inp.py"), str(inp),
+         "--output-dir", str(out), "--units", "mm-N-MPa-t-s"],
+        capture_output=True, text=True,
+    )
+    text = proc.stdout + proc.stderr
+    assert proc.returncode == 2, text
+    lines = deck.splitlines()
+    for card, param in expected:
+        ln = next(i for i, line in enumerate(lines, 1) if line.startswith(card + ","))
+        matching = [line for line in text.splitlines() if f"L{ln}: {card} com cascas/vigas" in line]
+        assert matching, text
+        assert any(param in line and f"TYPE={etype}" in line for line in matching), text
+    assert not list(out.glob("**/*.vtu"))
+    statuses = [json.loads(f.read_text()) for f in out.glob("**/*.json")]
+    for status in statuses:
+        if isinstance(status, dict) and "solver_run" in status:
+            assert status["solver_run"] is False, status
+
+
+@pytest.mark.parametrize("etype,section", [("B31", "PIPE"), ("B32R", "PIPE"), ("B31", "RECT")])
+def test_pipe_b31_warns_ccx_incompatibility_cli(tmp_path, etype, section):
+    import subprocess
+
+    dims = (10.0, 2.0) if section == "PIPE" else (10.0, 5.0)
+    dk, _ = _make_beam_deck(etype, 2, 100.0, section, dims)
+    inp = tmp_path / "beam.inp"
+    inp.write_text(dk, encoding="utf-8")
+    out = tmp_path / "out"
+    proc = subprocess.run(
+        [sys.executable, "-B", os.path.join(REPO, "src", "run_from_inp.py"), str(inp),
+         "--output-dir", str(out)],
+        capture_output=True, text=True,
+    )
+    text = proc.stdout + proc.stderr
+    assert proc.returncode == 0, text
+    assert list(out.glob("**/*.vtu"))
+    if etype == "B31" and section == "PIPE":
+        assert text.count("AVISO:") == 1, text
+        assert "*BEAM SECTION, SECTION=PIPE" in text
+        assert "CCX so aceita PIPE em B32R" in text
+        assert "este deck nao roda no CCX" in text
+    else:
+        assert "nao roda no CCX" not in text
+
+
+def test_shell_normal_defines_top_bottom_and_pressure(tmp_path):
+    results = {}
+    for name, conn, nz in [
+        ("default", "1,2,3,4", None),
+        ("plus", "1,2,3,4", 1),
+        ("minus", "1,4,3,2", -1),
+        ("opposite", "1,2,3,4", -1),
+    ]:
+        deck = (
+            "*NODE\n1,0,0,0\n2,100,0,0\n3,100,20,0\n4,0,20,0\n"
+            f"*ELEMENT, TYPE=S4, ELSET=EALL\n1,{conn}\n"
+            "*MATERIAL, NAME=M\n*ELASTIC\n210000,0.0\n"
+            "*SHELL SECTION, ELSET=EALL, MATERIAL=M\n2.0\n"
+            "*BOUNDARY\n1,1,6\n4,1,6\n"
+        )
+        if nz is not None:
+            deck += "*NORMAL\n" + "".join(f"1,{n},0,0,{nz}\n" for n in range(1, 5))
+        deck += "*STEP\n*STATIC\n*DLOAD\nEALL,P,0.001\n*END STEP\n"
+        if name == "opposite":
+            # Limitação atual: *NORMAL oposto à conectividade do S4 não é calculável.
+            with pytest.raises(ValueError, match="Jacobiano não positivo"):
+                _write_and_run(tmp_path, name, deck)
+            continue
+        (out, _), out_dir = _write_and_run(tmp_path, name, deck)
+        with open(next(out_dir.glob("*_elements.csv")), newline="", encoding="utf-8") as f:
+            row = next(csv.DictReader(f))
+        uz = float(out["u"][6 * out["nid_to_idx"][2] + 2])
+        results[name] = (uz, float(row["sxx_top"]), float(row["sxx_bot"]))
+
+    uz, top, bot = results["default"]
+    assert uz > 0.0 and top < 0.0 < bot
+    assert results["plus"] == pytest.approx(results["default"], rel=1e-6, abs=1e-8)
+    # Normal -z com conectividade invertida: pressão no sentido da nova normal;
+    # a face superior continua comprimida e a inferior continua tracionada.
+    assert results["minus"] == pytest.approx((-uz, top, bot), rel=1e-6, abs=1e-8)
+
