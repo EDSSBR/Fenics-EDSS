@@ -25,19 +25,19 @@ WORKDIR /app
 COPY examples/ /app/examples/
 ```
 
-A imagem validada é `edss/fenicsx:dev` com ID `33180f8f7f1d`: Ubuntu 24.04, DOLFINx 0.11.0.post0, UFL 2026.1.0, Basix 0.11.0, FFCx 0.11.0, PETSc/SLEPc 3.25.1, MPICH 5.0.1, Python 3.12.3. É a mesma imagem na Nitro e na Avell desde 31/12/2026.
+A imagem validada é `edss/fenicsx:dev` com ID `5c15383e90df`, sem gmsh, desde 31/12/2026 10:45: Ubuntu 24.04, DOLFINx 0.11.0.post0, UFL 2026.1.0, Basix 0.11.0, FFCx 0.11.0, PETSc/SLEPc 3.25.1, MPICH 5.0.1, Python 3.12.3. É a mesma imagem na Nitro e na Avell desde 31/12/2026 10:45. Ela é igual a `edss/fenicsx:dev-nogmsh` e foi derivada da imagem anterior `33180f8f7f1d`. As imagens de rollback são `edss/fenicsx:dev-gmsh-20261231` na Nitro e `edss/fenicsx:pre-prod-20261231b` na Avell, ambas com ID `33180f8f7f1d` (com gmsh).
 
 **Atenção:** a tag `dolfinx/dolfinx:stable` muda com o tempo. Reconstruir o Dockerfile hoje pode trazer outra versão do DOLFINx. Foi o que aconteceu na Avell: uma imagem de 11/12/2026 com DOLFINx 0.12 fazia um teste de contato aceitar um caso que devia ser recusado. Por isso, numa máquina nova, prefira **copiar a imagem validada**:
 
 ```bash
 # na máquina que já tem a imagem validada (Nitro ou Avell)
-docker save edss/fenicsx:dev | gzip > edss-fenicsx-dev-33180f8f7f1d.tar.gz
+docker save edss/fenicsx:dev | gzip > edss-fenicsx-dev-5c15383e90df.tar.gz
 # na máquina nova
-gunzip -c edss-fenicsx-dev-33180f8f7f1d.tar.gz | docker load
+gunzip -c edss-fenicsx-dev-5c15383e90df.tar.gz | docker load
 docker image inspect edss/fenicsx:dev --format '{{.Id}}'
 ```
 
-O ID deve começar por `33180f8f7f1d`. Se não for possível copiar, construa a partir do repositório e **confira a versão** antes de usar:
+O ID deve começar por `5c15383e90df`. Se não for possível copiar, construa a partir do repositório e **confira a versão** antes de usar:
 
 ```bash
 docker build -f docker/Dockerfile -t edss/fenicsx:dev .
@@ -55,7 +55,7 @@ O `docker-compose.yaml` é local de cada máquina (caminhos absolutos) e não é
 
 ### Imagem sem gmsh (`edss/fenicsx:dev-nogmsh`)
 
-O `docker/Dockerfile` constrói a imagem a partir de `dolfinx/dolfinx:stable`; o gmsh 4.15.2.dev1 vinha compilado nessa imagem base, em `/usr/local` (não havia pacote apt do gmsh). O Fenics-EDSS não usa o gmsh. Para remover o gmsh sem mudar a versão do DOLFINx, use o Dockerfile derivado, fixado no digest da imagem validada `33180f8f7f1d`:
+O `docker/Dockerfile` constrói a imagem a partir de `dolfinx/dolfinx:stable`; o gmsh 4.15.2.dev1 vinha compilado nessa imagem base, em `/usr/local` (não havia pacote apt do gmsh). O Fenics-EDSS não usa o gmsh. Para remover o gmsh sem mudar a versão do DOLFINx, use o Dockerfile derivado, fixado no digest da imagem anterior `33180f8f7f1d` (guardada nas tags de rollback acima):
 
 ```bash
 docker build --pull=false -f docker/Dockerfile.fenicsx-nogmsh -t edss/fenicsx:dev-nogmsh docker/
@@ -63,7 +63,7 @@ docker run --rm edss/fenicsx:dev-nogmsh python3 -c "import dolfinx; print(dolfin
 docker run --rm edss/fenicsx:dev-nogmsh python3 -c "import gmsh"   # deve falhar com ModuleNotFoundError
 ```
 
-A máquina precisa ter a imagem validada de origem. Depois, rode a suíte e o exemplo 0001 (seção 5) com `edss/fenicsx:dev-nogmsh`. A FemEDSS-app usa `edss/fenicsx:dev` por padrão; a troca dessa tag exige liberação do Valdir. Observação sobre as camadas da imagem: ver [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+A máquina precisa ter a imagem de origem `33180f8f7f1d`. Depois, rode a suíte e o exemplo 0001 (seção 5) com `edss/fenicsx:dev-nogmsh`. A FemEDSS-app usa `edss/fenicsx:dev` por padrão; a troca dessa tag exige liberação do Valdir. Desde 31/12/2026 10:45, `edss/fenicsx:dev` é essa imagem sem gmsh (`5c15383e90df`). O gmsh continua nas camadas herdadas da imagem de origem; por isso, a imagem precisa ser consolidada antes de qualquer entrega a cliente. Ver [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ### 2.2 `ubuntu-calculix:condaforge-2.23` (referência)
 
@@ -127,7 +127,7 @@ grep -o '"u_max": [0-9.]*' /caminho/job/output/run_manifest.json
 ls /caminho/job/output     # beam_2elem_1.pvd, .pvtu/.vtu, *_cell, *_RF, *_reactions.json, run_manifest.json, run_status.json
 ```
 
-Valor conferido na Nitro em 31/12/2026 com a imagem `33180f8f7f1d` e o commit `68b066d`.
+Valor conferido na Nitro em 31/12/2026 com a imagem `33180f8f7f1d` e o commit `68b066d`, e novamente na Nitro e na Avell com a imagem `5c15383e90df`.
 
 **Suíte de testes** (517 testes em `68b066d`):
 

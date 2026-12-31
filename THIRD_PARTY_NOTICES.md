@@ -1,6 +1,6 @@
 # Avisos de terceiros — Fenics-EDSS
 
-O código próprio da EDSS no Fenics-EDSS é regido pela licença proprietária em [LICENSE](LICENSE). Os componentes abaixo pertencem a seus respectivos autores e continuam regidos pelas próprias licenças. Dados levantados em 31/12/2026 na imagem `edss/fenicsx:dev` (`33180f8f7f1d`), na imagem derivada `edss/fenicsx:dev-nogmsh` e na imagem `ubuntu-calculix:condaforge-2.23`.
+O código próprio da EDSS no Fenics-EDSS é regido pela licença proprietária em [LICENSE](LICENSE). Os componentes abaixo pertencem a seus respectivos autores e continuam regidos pelas próprias licenças. Dados levantados em 31/12/2026 na imagem `33180f8f7f1d` e na imagem derivada dela, que também tem a tag `edss/fenicsx:dev-nogmsh` e é a atual `edss/fenicsx:dev` (`5c15383e90df`, sem gmsh, desde 31/12/2026 10:45), e na imagem `ubuntu-calculix:condaforge-2.23`.
 
 Os textos da LGPL-3.0, da GPL-3.0 (incorporada pela LGPL-3.0) e da GPL-2.0 estão em [licenses/](licenses/).
 
@@ -21,14 +21,14 @@ Os textos da LGPL-3.0, da GPL-3.0 (incorporada pela LGPL-3.0) e da GPL-2.0 estã
 | SciPy | 1.17.1 | BSD (metadados; identificador SPDX não declarado) | biblioteca importada | https://github.com/scipy/scipy | manter o aviso de copyright e a licença |
 | pytest | 9.0.3 | MIT | biblioteca importada somente pelos testes | https://github.com/pytest-dev/pytest | manter o aviso de copyright e a licença |
 | MPICH | 5.0.1 | licença permissiva do MPICH, estilo BSD (SPDX `mpich2`); texto em [licenses/MPICH-COPYRIGHT.txt](licenses/MPICH-COPYRIGHT.txt) | biblioteca usada por mpi4py e DOLFINx | https://github.com/pmodels/mpich (tag `v5.0.1`) | manter o aviso de copyright, a licença e a isenção de responsabilidade |
-| gmsh | 4.15.2.dev1 | GPL-2.0-or-later | não usado pelo Fenics-EDSS; **removido** em `edss/fenicsx:dev-nogmsh`; ainda presente em `edss/fenicsx:dev` | https://gmsh.info/ | entregar somente a imagem sem gmsh; ver a observação sobre as camadas da imagem abaixo |
+| gmsh | 4.15.2.dev1 | GPL-2.0-or-later | não usado pelo Fenics-EDSS; **removido** da imagem atual `edss/fenicsx:dev` (`5c15383e90df`); ainda presente na `33180f8f7f1d` guardada para rollback (`edss/fenicsx:dev-gmsh-20261231` na Nitro e `edss/fenicsx:pre-prod-20261231b` na Avell) | https://gmsh.info/ | entregar somente a imagem sem gmsh; ver a observação sobre as camadas da imagem abaixo |
 | CalculiX (CCX) | 2.23 | GPL-2.0 (o pacote conda-forge declara `GPL-2.0-or-later`) | processo externo, em imagem separada, usado só como referência | http://www.calculix.de/ | não faz parte da entrega ao cliente (decisão de 31/12/2026); não incorporar código do CCX ao solver |
 | Exemplos e testes do CalculiX | 2.23 | GPL-2.0 | casos de teste e validação em `examples/` e `tests/fixtures/` | http://www.calculix.de/ (`ccx_2.23.test.tar.bz2`) | manter o aviso e o texto da GPL-2.0 e oferecer o fonte, que são os próprios arquivos |
 | Ubuntu | 24.04.4 LTS | várias, conforme cada pacote | sistema base, só presente na imagem | https://ubuntu.com/ | manter os arquivos `/usr/share/doc/*/copyright` e fornecer o fonte dos pacotes GPL/LGPL |
 
 A imagem base também contém outros pacotes Python (por exemplo matplotlib, IPython e numba) e bibliotecas nativas (HDF5, ADIOS2, entre outras) que o Fenics-EDSS não importa. Ao distribuir a imagem, incluir também os avisos desses componentes.
 
-**Camadas da imagem Docker.** A remoção do gmsh em `docker/Dockerfile.fenicsx-nogmsh` oculta os arquivos, mas as camadas herdadas de `edss/fenicsx:dev` continuam contendo os arquivos originais. Quem receber a imagem derivada por `docker save` pode recuperar essas camadas. Antes de entregar a imagem a um cliente, consolidar a imagem numa cópia sem as camadas antigas ou fornecer também o código-fonte do gmsh.
+**Camadas da imagem Docker.** A remoção do gmsh em `docker/Dockerfile.fenicsx-nogmsh` oculta os arquivos, mas o gmsh continua nas camadas herdadas da imagem de origem `33180f8f7f1d`. Quem receber a imagem derivada por `docker save` pode recuperar essas camadas. Antes de entregar a imagem a um cliente, consolidar a imagem numa cópia sem as camadas antigas ou fornecer também o código-fonte do gmsh.
 
 ## Exemplos da distribuição do CalculiX
 
@@ -50,7 +50,7 @@ A descrição, as imagens e os arquivos YAML de cada pasta foram acrescentados n
 
 - [ ] Entregar este arquivo e os textos das licenças ([licenses/](licenses/) e as licenças dos demais componentes).
 - [ ] Entregar o código-fonte das versões exatas dos componentes LGPL e GPL, ou uma oferta escrita válida por 3 anos, incluindo as fontes dos pacotes do Ubuntu sob essas licenças.
-- [ ] Usar a imagem sem gmsh (`edss/fenicsx:dev-nogmsh`), resolvendo a questão das camadas herdadas descrita acima.
+- [ ] Usar a imagem sem gmsh (`edss/fenicsx:dev`, ID `5c15383e90df`). O gmsh continua nas camadas herdadas; consolidar a imagem antes de qualquer entrega a cliente, como descrito acima. Não entregar as imagens de rollback.
 - [ ] Não proibir, no contrato ou na configuração, a modificação e a substituição das bibliotecas LGPL, nem a engenharia reversa para depurar essas modificações.
 - [ ] Exemplos do CalculiX: continuam na entrega, com o aviso GPL-2.0 ([examples/LICENSE_CALCULIX_EXAMPLES.md](examples/LICENSE_CALCULIX_EXAMPLES.md)) e o texto da GPL-2.0; o fonte são os próprios arquivos.
 - Decisão do Valdir em 31/12/2026: o programa CalculiX (CCX) e a imagem `ubuntu-calculix` **não fazem parte da entrega** ao cliente. Ficam só na EDSS, para validação interna.

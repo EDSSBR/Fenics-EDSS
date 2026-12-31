@@ -48,13 +48,13 @@ Fenics-EDSS/
 
 **Por que é assim.** O solver é uma biblioteca de módulos Python que só depende do DOLFINx e roda dentro de um container Docker. Isso isola as versões do DOLFINx, PETSc e SLEPc, que mudam o resultado numérico, e permite que a mesma imagem rode na máquina de desenvolvimento e na de produção. O código não fica dentro da imagem: ela só traz o ambiente, e o repositório é montado em `/app` a cada execução. Assim, atualizar o solver é atualizar o repositório, sem reconstruir a imagem. Cada job roda num container próprio, com sua pasta de entrada e de saída, para que jobs simultâneos não se misturem. A leitura do `.inp`, a decisão do que é suportado e o cálculo ficam separados: `inp_parser.py` lê, `inp_capabilities.py` recusa antes do solve o que não é implementado (D1) e `run_from_inp.py` encaminha cada passo ao módulo da análise. Cada família de elementos ou análise nova entrou como um módulo `fc_*` próprio, o que mantém o roteador simples e permite testar cada fase isoladamente.
 
-**Como colocar em qualquer máquina.** Siga [02_INSTALACAO.md](02_INSTALACAO.md): pré-requisitos, imagem `edss/fenicsx:dev` (de preferência copiada da imagem validada `33180f8f7f1d`), clone, montagem em `/app`, execução pela CLI, validação (suíte e exemplo 0001) e integração com a FemEDSS-app.
+**Como colocar em qualquer máquina.** Siga [02_INSTALACAO.md](02_INSTALACAO.md): pré-requisitos, imagem `edss/fenicsx:dev` (de preferência copiada da imagem validada `5c15383e90df`), clone, montagem em `/app`, execução pela CLI, validação (suíte e exemplo 0001) e integração com a FemEDSS-app.
 
 **Stack de execução**
 
 | Camada | Tecnologia | Evidência |
 |--------|------------|-----------|
-| Runtime | Docker, imagem `edss/fenicsx:dev` (`33180f8f7f1d`, Ubuntu 24.04, DOLFINx 0.11) | `docker/Dockerfile`, `docker-compose-general.yaml` |
+| Runtime | Docker, imagem `edss/fenicsx:dev` (`5c15383e90df`, sem gmsh, Ubuntu 24.04, DOLFINx 0.11) | `docker/Dockerfile`, `docker-compose-general.yaml` |
 | FEM | DOLFINx / UFL / Basix / FFCx / PETSc (petsc4py) / SLEPc (slepc4py) / mpi4py / numpy / scipy | imports em `src/` |
 | Entrada | `.inp` CalculiX/Abaqus | `src/inp_parser.py`, contrato em [03_CONTRATO_INTEGRACAO_FEMEDSS.md](03_CONTRATO_INTEGRACAO_FEMEDSS.md) |
 | Saída | `dolfinx.io.VTKFile` → `.pvd`/`.pvtu`/`.vtu`, CSV em algumas análises, `run_manifest.json` e `run_status.json` | `src/job_io.py`, módulos `fc_*` |
@@ -180,7 +180,7 @@ flowchart LR
 | numpy, scipy | **Terceiro** (BSD) | arrays e álgebra | imports |
 | Imagem `dolfinx/dolfinx:stable` | **Terceiro** | base Docker | `docker/Dockerfile` |
 | meshio | **não usado** | — | não instalado na imagem e nenhum import |
-| gmsh | **removido** em `edss/fenicsx:dev-nogmsh`; ainda presente em `edss/fenicsx:dev` | gerador de malha que vinha compilado na imagem base | nenhum import ou chamada em `src/`, `tests/` ou `tools/`; `docker/Dockerfile.fenicsx-nogmsh` |
+| gmsh | **removido** em `edss/fenicsx:dev` (`5c15383e90df`) desde 31/12/2026 10:45; continua nas camadas herdadas | gerador de malha que vinha compilado na imagem base | nenhum import ou chamada em `src/`, `tests/` ou `tools/`; `docker/Dockerfile.fenicsx-nogmsh` |
 | Decks dos exemplos 0011–0087 | **Terceiro** (GPL-2.0, autores do CalculiX) | casos de teste e validação | [examples/LICENSE_CALCULIX_EXAMPLES.md](../examples/LICENSE_CALCULIX_EXAMPLES.md) |
 | CalculiX (ccx) | **Terceiro** (GPL-2.0) | só referência: processo externo, nunca chamado pelo solver | `tools/classify_ccx_suite.py` chama `ccx` só para classificar |
 
@@ -287,7 +287,7 @@ Não há bug conhecido aberto em `68b066d`. Os bugs listados na versão de novem
 **Recusas D1 relevantes:** C3D8R, C3D8I, C3D15, malhas mistas, `*MPC`, `*MASS`, `*FRICTION`, `*RADIATE`, `*RESTART`, `*SECTION PRINT`, saídas de contato, CFD e eletromagnetismo. A lista completa está em `NOT_IMPLEMENTED_KEYWORDS` (`src/inp_capabilities.py`) e na matriz.
 
 **Riscos**
-- A imagem Docker depende da tag `dolfinx/dolfinx:stable`: reconstruir pode mudar a versão do DOLFINx (aconteceu na Avell com a 0.12). Usar a imagem `33180f8f7f1d`.
+- A imagem Docker depende da tag `dolfinx/dolfinx:stable`: reconstruir pode mudar a versão do DOLFINx (aconteceu na Avell com a 0.12). Usar a imagem `5c15383e90df`.
 - S3 em malha grossa e S4 contra o CCX: ver 4.1.
 - Execução serial: modelos muito grandes dependem de memória (LU) ou do CG+GAMG.
 - O item do backlog da F11a sobre beamt4 foi resolvido na F11d.
@@ -361,11 +361,12 @@ As fases 6 e 7 foram integradas fora da ordem numérica (a 7 antes da 6).
 | FemEDSS-app | `/mnt/MAIN/001_EDSS/GIT_PJR/FemEDSS/FemEDSS-app`, branch `dev` (`bb34f6a`), http://192.168.1.41:8020 | `/home/valdir/000_VALDIR/00_CAE/FemEDSS/FemEDSS-app`, branch `main` (`bb34f6a`), https://fem.edss.com.br |
 | Montagem na app | repositório montado em `/fenics`; a app monta a árvore ao vivo, então mudanças no repositório valem na hora | repositório montado em `/fenics` |
 | Jobs | container por job com o repositório em `/app` | container por job com o repositório em `/app` |
-| Imagem do solver | `edss/fenicsx:dev` `33180f8f7f1d` | `edss/fenicsx:dev` `33180f8f7f1d`, alinhada em 31/12/2026; a antiga com DOLFINx 0.12 está guardada como `edss/fenicsx:pre-prod-20261231` (`8197ae6f62b4`) |
+| Imagem do solver | `edss/fenicsx:dev` `5c15383e90df`, sem gmsh, desde 31/12/2026 10:45 | `edss/fenicsx:dev` `5c15383e90df`, sem gmsh, desde 31/12/2026 10:45 |
+| Rollback da imagem | `edss/fenicsx:dev-gmsh-20261231` (`33180f8f7f1d`, com gmsh) | `edss/fenicsx:pre-prod-20261231b` (`33180f8f7f1d`, com gmsh); a antiga com DOLFINx 0.12 está guardada como `edss/fenicsx:pre-prod-20261231` (`8197ae6f62b4`) |
 | CCX de referência | `ubuntu-calculix:condaforge-2.23` `708c39745b9c` | `ubuntu-calculix:condaforge-2.23` `708c39745b9c` |
 | Deploy | — | só com autorização `#PROD#` do Valdir |
 
-Conferido em 31/12/2026, somente leitura, nas duas máquinas.
+Conferido em 31/12/2026, somente leitura, nas duas máquinas. As informações da imagem do solver foram atualizadas após o deploy de 31/12/2026. O gmsh continua nas camadas herdadas da imagem atual; a imagem precisa ser consolidada antes de qualquer entrega a cliente.
 
 ---
 
@@ -373,7 +374,7 @@ Conferido em 31/12/2026, somente leitura, nas duas máquinas.
 
 O código próprio da EDSS é proprietário: ver [LICENSE](../LICENSE). A lista completa dos componentes de terceiros, com fontes e obrigações, e a checklist de distribuição na infraestrutura do cliente estão em [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Os textos estão em [licenses/](../licenses/).
 
-Levantamento feito em 31/12/2026 nos metadados dos pacotes e nos arquivos de licença dentro da imagem `edss/fenicsx:dev` (`33180f8f7f1d`) e da imagem `ubuntu-calculix:condaforge-2.23`.
+Levantamento feito em 31/12/2026 nos metadados dos pacotes e nos arquivos de licença dentro da imagem `33180f8f7f1d` e da imagem derivada dela, que é a atual `edss/fenicsx:dev` (`5c15383e90df`, sem gmsh, desde 31/12/2026 10:45), e da imagem `ubuntu-calculix:condaforge-2.23`.
 
 | Componente | Versão na imagem | Licença encontrada | Onde se aplica |
 |---|---|---|---|
@@ -388,7 +389,7 @@ Levantamento feito em 31/12/2026 nos metadados dos pacotes e nos arquivos de lic
 | numpy | 2.4.6 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | arrays |
 | scipy | 1.17.1 | BSD (classificador "BSD License") | álgebra esparsa |
 | pytest | 9.0.3 | MIT | só testes |
-| gmsh | 4.15.2.dev1 | GPLv2+ (classificador) | removido em `edss/fenicsx:dev-nogmsh`; ainda presente em `edss/fenicsx:dev` |
+| gmsh | 4.15.2.dev1 | GPLv2+ (classificador) | removido em `edss/fenicsx:dev` (`5c15383e90df`); ainda presente nas camadas herdadas e nas imagens de rollback |
 | Demais pacotes Python da imagem (matplotlib, ipython, numba etc.) | — | MIT, BSD, Apache, PSF, MPL-2.0, ISC conforme o pacote | ferramentas da imagem base, não importadas pelo solver |
 | Ubuntu | 24.04.4 LTS | licenças próprias de cada pacote da distribuição | sistema base da imagem |
 | CalculiX | 2.23 | GPL-2.0 (texto da GPL versão 2 no pacote conda-forge; metadado `GPL-2.0-or-later`) | só referência, processo externo |
@@ -400,5 +401,5 @@ Levantamento feito em 31/12/2026 nos metadados dos pacotes e nos arquivos de lic
 - **LGPL (DOLFINx, FFCx, UFL):** permite usar as bibliotecas num produto comercial. O Fenics-EDSS apenas importa essas bibliotecas e não as modifica nem as copia. Se um dia a EDSS distribuir a imagem ou um pacote com elas, precisa manter os avisos de licença e permitir que o usuário troque a biblioteca LGPL por outra versão (na prática, basta não impedir a substituição dentro da imagem). Como o código da EDSS fica fora da imagem e é montado em `/app`, ele não se mistura com essas bibliotecas.
 - **MIT e BSD (Basix, PETSc, SLEPc, mpi4py, numpy, scipy) e a licença permissiva do MPICH:** exigem apenas manter o aviso de copyright e a licença quando se redistribui.
 - **GPL do CalculiX:** o ccx roda como programa separado, em outra imagem, só para gerar resultados de referência. O solver do Fenics-EDSS não contém código do CalculiX nem se liga a ele; usa o formato de arquivo `.inp` e compara resultados. Por isso a GPL do CCX não se estende ao código da EDSS. Os decks de teste copiados da suíte do CalculiX permanecem no repositório com o aviso GPL-2.0. Se algum dia código do CCX for reaproveitado, a GPL passa a valer para esse código.
-- **gmsh (GPLv2+):** o solver não o importa nem o chama, e ele foi removido na imagem derivada `edss/fenicsx:dev-nogmsh`. As camadas herdadas da imagem de origem ainda contêm os arquivos antigos; ver [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+- **gmsh (GPLv2+):** o solver não o importa nem o chama, e ele foi removido da imagem atual `edss/fenicsx:dev` (`5c15383e90df`), desde 31/12/2026 10:45. As imagens de rollback são `edss/fenicsx:dev-gmsh-20261231` na Nitro e `edss/fenicsx:pre-prod-20261231b` na Avell, ambas com ID `33180f8f7f1d` (com gmsh). O gmsh continua nas camadas herdadas da imagem atual, que precisa ser consolidada antes de qualquer entrega a cliente; ver [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 - **Código da EDSS:** proprietário. O uso, a cópia, a modificação e a distribuição dependem de contrato escrito com a EDSS, sem restringir os direitos dos componentes de terceiros ([LICENSE](../LICENSE)).
