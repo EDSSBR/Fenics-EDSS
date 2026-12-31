@@ -147,9 +147,9 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
 | `*NODE FILE` | parcial (`GLOBAL=YES` aceito; `GLOBAL=NO` recusado) | existente | 0001 - Beam_2elem |
-| `*EL FILE` | parcial; F11d: EVOL e THE implementados em estática linear de sólidos 3D | 11 | 0082 - EL_FILE_patch_c3d8i |
+| `*EL FILE` | parcial; F11d: EVOL, THE e ENER implementados em estática linear de sólidos 3D | 11 | 0082 - EL_FILE_patch_c3d8i |
 | `*NODE PRINT` | parcial (`GLOBAL=YES` aceito; `GLOBAL=NO` recusado) | 0011 | 0011 - DENSITY_achtelg |
-| `*EL PRINT` | parcial; F11d: CENT e EVOL implementados em estática linear de sólidos 3D; ENER/ELSE recusados | 0011 | 0011 - DENSITY_achtelg |
+| `*EL PRINT` | parcial; F11d: CENT, EVOL, ENER e ELSE implementados em estática linear de sólidos 3D; ENER/ELSE somente com um passo | 0011 | 0011 - DENSITY_achtelg |
 | `*OUTPUT` | parcial | 11 | 0084 - OUTPUT_beam_sens_ps13 |
 | `*NODE OUTPUT` | parcial (via *OUTPUT) | 11 | — (sem deck na suíte) |
 | `*ELEMENT OUTPUT` | parcial (via *OUTPUT) | 11 | — (sem deck na suíte) |
@@ -222,4 +222,4 @@ Atualização sobre a F10 (dev 1cbf031): correções de *ELASTIC dependente de t
 
 ## Fase 11d (30/12/2026)
 
-Saídas CENT, EVOL e THE implementadas em estática linear de sólidos 3D; ENER/ELSE, NOE em sólidos, ERR, *SECTION PRINT, *CONTACT PRINT/FILE e *RESTART seguem recusados com D1. Pacote oficial: 82 APROVADO, 556 RECUSADO, 0 FALHA, 0 ACEITO SILENCIOSO. Ver docs/Fases/FASE_11d_saidas_restart.md.
+Saídas CENT, EVOL, THE, ENER e ELSE implementadas em estática linear de sólidos 3D; NOE em sólidos, ERR, *SECTION PRINT, saídas de contato (*CONTACT PRINT/FILE/OUTPUT) e *RESTART encerram o plano como recusas D1. Pacote oficial: 84 APROVADO, 554 RECUSADO, 0 FALHA, 0 ACEITO SILENCIOSO. Ver docs/Fases/FASE_11d_saidas_restart.md.

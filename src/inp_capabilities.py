@@ -135,7 +135,7 @@ IMPLEMENTED_OUTPUT_FIELDS = {
 }
 
 # Fase 11d: saidas extras implementadas so na estatica linear de solidos 3D.
-F11D_EXTRA_FIELDS = {"CENT", "EVOL", "THE"}
+F11D_EXTRA_FIELDS = {"CENT", "EVOL", "THE", "ENER", "ELSE"}
 F11D_SOLID_3D = {"C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R"}
 
 
@@ -145,6 +145,10 @@ def f11d_extra_unsupported_reason(model, fld, kind):
         return "CENT so existe no *EL PRINT do CCX 2.23"
     if fld == "THE" and kind != "el_file":
         return "THE so e aceito no *EL FILE"
+    if fld == "ENER" and kind not in ("el_print", "el_file"):
+        return "ENER so e aceito no *EL PRINT e no *EL FILE"
+    if fld == "ELSE" and kind != "el_print":
+        return "ELSE so e aceito no *EL PRINT"
     types = {el.type.upper() for el in model.elements.values()}
     if not types or not types <= F11D_SOLID_3D:
         return "implementado apenas para solidos 3D ({0})".format(", ".join(sorted(F11D_SOLID_3D)))
@@ -157,8 +161,16 @@ def f11d_extra_unsupported_reason(model, fld, kind):
         return "nao implementado com contato"
     if any(getattr(st, "analysis_type", "static") not in ("static", None) for st in model.steps):
         return "implementado apenas em estatica"
-    if len(model.steps) > 1 and fld in ("ENER", "ELSE"):
-        return "ENER/ELSE em varios passos exige a energia acumulada incremento a incremento, nao implementado"
+    if fld in ("ENER", "ELSE"):
+        if len(model.steps) > 1:
+            return "ENER/ELSE em varios passos exige a energia acumulada incremento a incremento, nao implementado"
+        if len(model.steps) != 1:
+            return "ENER/ELSE implementado apenas em um unico passo"
+        if getattr(model, "hyperelastic", False):
+            return "ENER/ELSE nao implementado com *HYPERELASTIC"
+        from fc_constraints import has_linear_constraints
+        if has_linear_constraints(model, model.steps[0]):
+            return "ENER/ELSE nao implementado com vinculos lineares (*EQUATION, *SPRING, *RIGID BODY, *TIE, *TRANSFORM)"
     return None
 
 

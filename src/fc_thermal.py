@@ -846,12 +846,6 @@ def build_static_thermal_fields(ctx, model, step):
     mats = materials_by_element_strict(model, "mechanical")
     Q = fem.functionspace(domain, ("DG", 0))
 
-    # Temperatura media por celula (para avaliar *ELASTIC T-dependente)
-    T_cell = {}
-    for eid, el in model.elements.items():
-        vals = [float(step_map.get(nid, init_map.get(nid, 0.0))) for nid in el.nodes]
-        T_cell[eid] = sum(vals) / len(vals) if vals else 0.0
-
     # Verifica se algum material usado tem *ELASTIC dependente de temperatura (2+ linhas)
     any_elastic_td = any(len(getattr(m, "elastic_table", []) or []) > 1 for m in mats.values())
 
@@ -892,7 +886,6 @@ def build_static_thermal_fields(ctx, model, step):
     return {
         "T_curr": T_curr,
         "T_init": T_init,
-        "T_cell": T_cell,
         "eps_th_tensor": eps_th_tensor,
         "any_elastic_td": any_elastic_td,
     }
@@ -924,7 +917,7 @@ def prepare_static_thermal(ctx, model, step):
 
     sigma_th = C : eps_th. Sem *TEMPERATURE no passo, ctx.thermal = None.
     Tambem atualiza E, nu (ou C) quando *ELASTIC depende da temperatura (D10),
-    avaliado na temperatura media dos nos do elemento.
+    avaliados nos pontos de integracao com a mesma temperatura da expansao termica.
     """
     from inp_parser import materials_by_element_strict
     from fc_materials import material_tensor_local, rotate_tensor, rect_axes
@@ -954,17 +947,34 @@ def prepare_static_thermal(ctx, model, step):
         return ind
 
     # --- ELASTIC dependente de temperatura com campo de temperatura ---
-    T_cell = base["T_cell"]
     td = [(eid, m) for eid, m in mats.items()
           if getattr(m, "elastic_temp_dependent", False) and len(getattr(m, "elastic_table", []) or []) > 1]
     if td:
         if not ctx.is_aniso:
+            # E e nu nos pontos de integracao, com a mesma T usada na expansao termica.
+            td_groups = {}
             for eid, m in td:
-                vals = eval_temp_table_vec(m.elastic_table, T_cell[eid], [m.E, m.nu])
-                ctx.E.x.array[ctx.eid_to_cell[eid]] = vals[0]
-                ctx.nu.x.array[ctx.eid_to_cell[eid]] = vals[1]
-            ctx.E.x.scatter_forward()
-            ctx.nu.x.scatter_forward()
+                td_groups.setdefault(id(m), (m, []))[1].append(eid)
+            E_u = ctx.E
+            nu_u = ctx.nu
+            for m, eids in td_groups.values():
+                ind = indicator(eids)
+                E_t = ufl_piecewise_linear(T_curr, [(t, vals[0]) for t, vals in m.elastic_table], float(m.E))
+                nu_t = ufl_piecewise_linear(T_curr, [(t, vals[1]) for t, vals in m.elastic_table], float(m.nu))
+                E_u = E_u + ind * (E_t - ctx.E)
+                nu_u = nu_u + ind * (nu_t - ctx.nu)
+            mu = E_u / (2.0 * (1.0 + nu_u))
+            lmbda = E_u * nu_u / ((1.0 + nu_u) * (1.0 - 2.0 * nu_u))
+
+            def sigma_t(u):
+                return lmbda * ufl.nabla_div(u) * ufl.Identity(len(u)) + 2.0 * mu * ctx.epsilon(u)
+
+            def sigma_from_strain_t(eps):
+                return lmbda * ufl.tr(eps) * ufl.Identity(3) + 2.0 * mu * eps
+
+            ctx.sigma = sigma_t
+            ctx.sigma_from_strain = sigma_from_strain_t
+            ctx.a_form = fem.form(ufl.inner(sigma_t(ufl.TrialFunction(ctx.V)), ctx.epsilon(ctx.v)) * ctx.dx)
         else:
             raise InpNotImplementedError(
                 "*ELASTIC ortotropico/anisotropico dependente de temperatura com *TEMPERATURE nao implementado.")

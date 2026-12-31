@@ -94,6 +94,8 @@ A rotina comum de CPS4R, CPE4R e CAX4R (c3d8r_mean_stiffness, em src/fc_plane2d.
 
 Só com a troca para E, a placa circular CAX4R 5×1 ainda ficava 3,02% abaixo do CCX. A diferença restante vinha da pressão: o Fenics-EDSS integrava a pressão com 2 pontos, e o CCX integra a pressão do C3D8R com 1 ponto (e_c3d.f). A pressão do CAX4R passou a usar 1 ponto. Em arestas lineares com pressão uniforme, a força total por aresta é a mesma; muda apenas a distribuição entre os dois nós. Os demais elementos não mudaram.
 
+Pressão no CAX4R integrada com 1 ponto, por compatibilidade com o CCX. A força total na aresta continua exata, porque ∫r ao longo da aresta = r_m·L. Só muda a divisão entre os dois nós: com 1 ponto ela é igual, e com a carga consistente o nó externo recebe mais. A diferença some com o refino e reproduz o C3D8R expandido do CCX. Em CPS4R e CPE4R, a divisão é igual com 1 ou 2 pontos (aceito pelo Luiz em 31/12/2026).
+
 Comparação com o CCX 2.23 no mesmo deck (E = 210000, ν = 0,3):
 
 | Caso | CCX (mm) | Original (mm) | Só hourglass E (mm) | Final (mm) | Erro original → final |
