@@ -716,6 +716,14 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
             i += 1
             while i < len(lines) and not _is_keyword_line(lines[i]):
                 parts = [p.strip() for p in lines[i].split(",")]
+                _node_text = lines[i].strip()
+                if _node_text and not _node_text.startswith("**") and not profile_fc:
+                    if len(parts) < 4 or not parts[0] or any(not p for p in parts[1:4]):
+                        # No CalculiX, coordenadas omitidas valem zero. Ate implementar essa leitura,
+                        # a linha e recusada: antes era descartada sem aviso.
+                        raise FCProfileError(
+                            "L{0}: *NODE com campo de coordenada omitido ({1}); parametro: coordenadas x, y, z. "
+                            "Informe as tres coordenadas no FenicsEDSS.".format(i + 1, _node_text))
                 if len(parts) >= 4 and not lines[i].strip().startswith("**"):
                     nid = int(parts[0])
                     model.nodes[nid] = Node(nid, float(parts[1]), float(parts[2]), float(parts[3]))
@@ -783,7 +791,7 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                     if npe is None or len(pending) >= npe + 1:
                         if npe is not None and len(pending) != npe + 1:
                             raise FCProfileError(
-                                "L{0}: elemento {1} {2} com {3} nos (esperado {4}).".format(
+                                "L{0}: *ELEMENT: elemento {1} {2} com {3} nos (esperado {4}).".format(
                                     i + 1, pending[0], etype, len(pending) - 1, npe
                                 )
                             )
@@ -1849,7 +1857,9 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                         pass
             for param in current_step.step_params:
                 pname = param.split("=", 1)[0].strip().upper()
-                if (key, pname) in EXPLICITLY_IGNORED_PARAMS:
+                # Fora do perfil FC, INC e o limite maximo de incrementos e e verificado
+                # antes ou durante a solucao (Fase 11a).
+                if (key, pname) in EXPLICITLY_IGNORED_PARAMS and profile_fc:
                     fc_record.ignored.append(
                         IgnoredItem(
                             "STEP",
@@ -2194,6 +2204,12 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                         raise FCProfileError(
                             "L{0}: frequencia maxima invalida em *FREQUENCY: {1!r}.".format(i + 1, parts[2])
                         )
+                if any(p for p in parts[3:]):
+                    raise FCProfileError(
+                        "L{0}: *FREQUENCY, 4o campo (escala seletiva de massa, tmin) ou campo adicional "
+                        "nao implementado no FenicsEDSS. Parametro: 4o campo = {1!r}. Carta: *FREQUENCY "
+                        "(L{2}).".format(i + 1, ",".join(parts[3:]), lineno)
+                    )
                 i += 1
                 break
             continue

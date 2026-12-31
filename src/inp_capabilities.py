@@ -239,6 +239,73 @@ def _has_param(header: str, name: str) -> bool:
     return any(p.split("=", 1)[0].strip().upper() == name for p in keyword_params(header))
 
 
+def _locate_refusal(model, err: str) -> str:
+    """Completa mensagens de recusa sem numero de linha com a carta de origem."""
+    import re
+    if re.search(r"\bL\d+\b", err):
+        return err
+    rec = model.fc_record
+    kws = list(rec.keywords) if rec else []
+    cards = []
+    for k in sorted(IMPLEMENTED_KEYWORDS | NOT_IMPLEMENTED_KEYWORDS, key=len, reverse=True):
+        for m in re.finditer(r"\*" + re.escape(k) + r"(?![A-Z0-9])", err.upper()):
+            if not any(m.start() < end and m.end() > start for start, end, _ in cards):
+                cards.append((m.start(), m.end(), k))
+    cards.sort()
+
+    missing = re.search(r"O \.inp nao tem \*(ELEMENT|STEP)", err)
+    if missing:
+        # A carta ausente e registrada na primeira carta presente no arquivo.
+        ln = kws[0][0] if kws else 1
+        present = kws[0][1] if kws else "(arquivo vazio)"
+        return "L{0}: {1} Carta ausente: *{2}; parametro obrigatorio: presenca da carta. Inicio do deck: {3}".format(
+            ln, err, missing.group(1), present)
+
+    if not cards:
+        inferred = None
+        if "Malha apenas com molas" in err:
+            inferred = "SPRING" if any(normalize_keyword(h) == "SPRING" for _, h in kws) else "ELEMENT"
+        elif "Malha com tipos de elemento misturados" in err:
+            inferred = "ELEMENT"
+        if inferred:
+            cards.append((0, 0, inferred))
+    if not cards:
+        return err
+
+    # Intervalos de linhas de cada passo.
+    bounds = []
+    start = None
+    for ln, h in kws:
+        k = normalize_keyword(h)
+        if k == "STEP":
+            start = ln
+        elif k == "END STEP" and start is not None:
+            bounds.append((start, ln))
+            start = None
+    if start is not None:
+        bounds.append((start, float("inf")))
+    pm = re.search(r"[Pp]asso\s+(\d+)", err)
+    interval = None
+    if pm and 1 <= int(pm.group(1)) <= len(bounds):
+        interval = bounds[int(pm.group(1)) - 1]
+
+    locations = []
+    for _, _, k in cards:
+        matches = [(ln, h) for ln, h in kws if normalize_keyword(h) == k]
+        if interval:
+            local = [x for x in matches if interval[0] <= x[0] <= interval[1]]
+            if local:
+                matches = local
+        if matches:
+            ln, h = matches[0]
+            loc = "L{0}: {1}".format(ln, h.strip())
+            if loc not in locations:
+                locations.append(loc)
+    if not locations:
+        return err
+    return "{0} [origem: {1}]".format(locations[0].split(":", 1)[0], "; ".join(locations)) + " " + err
+
+
 def validate_capabilities(model) -> None:
     """Recusa (erro explicito, exit 2) o que o FenicsEDSS nao implementa.
 
@@ -408,7 +475,7 @@ def validate_capabilities(model) -> None:
             if _deck_has_temperature_field(model) and getattr(mat, "elastic_type", "ISO") not in ("ISO", "ISOTROPIC"):
                 errors.append("L{0}: *ELASTIC, TYPE={1} do material {2} dependente de temperatura com campo de temperatura "
                               "(*TEMPERATURE/*INITIAL CONDITIONS) nao implementado (Fase 6).".format(
-                                  getattr(mat, "elastic_type", ""), mat.elastic_line, mat.name))
+                                  mat.elastic_line, getattr(mat, "elastic_type", ""), mat.name))
             else:
                 model.phase4_warnings = getattr(model, "phase4_warnings", [])
                 w = ("AVISO: *ELASTIC do material {0} (L{1}) dependente de temperatura, sem *TEMPERATURE/"
@@ -1233,6 +1300,40 @@ def validate_capabilities(model) -> None:
                 model.phase4_warnings = getattr(model, "phase4_warnings", [])
                 if w not in model.phase4_warnings:
                     model.phase4_warnings.append(w)
+
+    # Fase 11a: *STEP, INC limita o numero de incrementos.
+    if not getattr(model, "_fc_profile_f11", False):
+        import math as _math
+        for n, step in enumerate(model.steps, start=1):
+            inc_params = [p for p in step.step_params if p.partition("=")[0].strip().upper() == "INC"]
+            if not inc_params:
+                continue
+            raw_inc = inc_params[-1].partition("=")[2].strip()
+            try:
+                inc_value = int(raw_inc)
+            except ValueError:
+                inc_value = 0
+            if inc_value < 1 or len(inc_params) > 1:
+                errors.append("L{0}: *STEP, parametro INC={1!r} invalido ou repetido; use um inteiro >= 1.".format(
+                    step.line, raw_inc))
+                continue
+            if step.analysis_type in ("dynamic", "modal dynamic"):
+                dt, period = step.dyn_dt, step.dyn_period
+                if dt is not None and period is not None and dt > 0 and period > 0:
+                    needed = int(_math.ceil(period / dt - 1e-10))
+                    if needed > inc_value:
+                        errors.append(
+                            "L{0}: *STEP, parametro INC={1}: passo {2} com *{3} exige {4} incrementos "
+                            "(periodo {5:g}, incremento {6:g}).".format(
+                                step.line, inc_value, n,
+                                "DYNAMIC" if step.analysis_type == "dynamic" else "MODAL DYNAMIC",
+                                needed, period, dt))
+
+    # Recusas D1 devem citar a linha e a carta de origem.
+    enriched = []
+    for err in errors:
+        enriched.append(_locate_refusal(model, err))
+    errors[:] = enriched
 
     if errors:
         raise InpNotImplementedError("O FenicsEDSS recusou o .inp:\n- " + "\n- ".join(errors))

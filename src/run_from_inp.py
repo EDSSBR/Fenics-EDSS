@@ -505,6 +505,8 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
     reset_solver_tracking(output_dir, started_status)
 
     model = parse_inp(inp_path, debug=debug, profile=profile)
+    if profile_fc:
+        model._fc_profile_f11 = True
     validate_capabilities(model)
     for _w in getattr(model, "phase4_warnings", []):
         print(_w)
@@ -548,6 +550,35 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
             "parse_report": report_path,
         })
         return {"parse_only": True, "model": model, "report": payload}
+
+    # Fase 11a: recusas da dinamica verificadas antes de resolver qualquer passo.
+    _prev_dynamic = None
+    for _i, _st in enumerate(effective_steps(model) if any(
+            s.analysis_type in ("dynamic", "modal dynamic", "steady state dynamics") for s in model.steps) else [], start=1):
+        if _st.analysis_type not in ("dynamic", "modal dynamic", "steady state dynamics"):
+            continue
+        _card = {"dynamic": "DYNAMIC", "modal dynamic": "MODAL DYNAMIC",
+                 "steady state dynamics": "STEADY STATE DYNAMICS"}[_st.analysis_type]
+        _orig = model.steps[_i - 1]
+        _ln = _orig.dyn_line or _orig.line
+        _bcs = _st.boundary if _st.boundary is not None else model.boundary
+        for _bc in _bcs or []:
+            if abs(float(_bc.value)) > 0.0 or _bc.amplitude:
+                raise FCProfileError(
+                    "L{0}: *{1}: *BOUNDARY nao nulo ou com AMPLITUDE (no {2}, dof {3}) em passo dinamico nao implementado. "
+                    "Parametro: valor/AMPLITUDE de *BOUNDARY.".format(_ln, _card, _bc.node, _bc.dof))
+        if _st.analysis_type == "dynamic":
+            _sig = (
+                tuple(sorted({(int(_bc.node), int(_bc.dof)) for _bc in (_bcs or [])})),
+                tuple((tuple(_eq.terms)) for _eq in (getattr(_st, "equations", None) or [])),
+            )
+            if (_prev_dynamic is not None and (
+                    getattr(_orig, "equation_remove_all", False) or getattr(_orig, "equation_removes", None)
+)):
+                raise FCProfileError(
+                    "L{0}: *DYNAMIC: Passo dinamico com mudanca de vinculos/apoios em relacao ao passo anterior "
+                    "nao implementado (*EQUATION, parametro REMOVE/REMOVE ALL).".format(_ln))
+            _prev_dynamic = _sig
 
     if getattr(model, "ties", None):
         from fc_contact import resolve_tie_bindings

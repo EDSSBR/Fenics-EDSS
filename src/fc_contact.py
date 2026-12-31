@@ -1148,6 +1148,11 @@ def run_contact_static_step(
 
         inc_num += 1
         t_cur = t_try
+        if any(p.partition("=")[0].strip().upper() == "INC" for p in getattr(step, "step_params", [])):
+            if inc_num >= int(step.max_inc) and t_cur < period - 1e-12 * period:
+                raise FCProfileError(
+                    "L{0}: *STEP, parametro INC={1}: contato atingiu o numero maximo de incrementos em t={2:.6g}. "
+                    "Nao e sucesso.".format(int(getattr(step, "line", 0) or 0), int(step.max_inc), t_cur))
         u_cur = u_trial
         last_node_records = node_recs
         last_f_ext = f_ext

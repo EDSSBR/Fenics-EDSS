@@ -12,7 +12,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
-| `*NODE` | parcial | 0 / existente | 0001 - Beam_2elem |
+| `*NODE` | parcial; F11a: coordenada omitida recusada com exit 2 | 0 / existente | 0001 - Beam_2elem |
 | `*ELEMENT` | parcial (C3D4/C3D6/C3D8/C3D10/C3D20/C3D20R; Fase 3 em dev) | 3 (sólidos), 10 (cascas/vigas) | 0001 - Beam_2elem; C3D20R: 0027 - ELEMENT_C3D20R_beam20p |
 | `*NSET` | parcial | existente | 0006 - Beam_nset |
 | `*ELSET` | parcial | existente | 0002 - Beam_dload |
@@ -104,10 +104,10 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 
 | carta | status atual | fase | exemplo |
 |---|---|---|---|
-| `*STEP` | suportada (`NLGEOM=YES|NO`, `INC=N`) | 8 (concluída) | 0001 - Beam_2elem |
+| `*STEP` | suportada (`NLGEOM=YES|NO`, `INC=N`); F11a: INC verificado também em dinâmica e contato | 8 (concluída) | 0001 - Beam_2elem |
 | `*END STEP` | suportada/parcial | existente | 0001 - Beam_2elem |
 | `*STATIC` | suportada (`DIRECT`, incrementos automáticos com cutback/crescimento) | 8 (concluída) | 0001 - Beam_2elem |
-| `*FREQUENCY` | suportada (SLEPc GHEP/shift-invert, faixa Hz, STORAGE, corpo rígido, participação/massa efetiva, D7, vínculos F2; PERTURBATION/GLOBAL/CYCMPC/NLGEOM recusados) | 5 (branch fase5) | 0020 - SPRING_FREQUENCY_spring3 |
+| `*FREQUENCY` | suportada (SLEPc GHEP/shift-invert, faixa Hz, STORAGE, corpo rígido, participação/massa efetiva, D7, vínculos F2; PERTURBATION/GLOBAL/CYCMPC/NLGEOM recusados); F11a: 4º campo de escala seletiva de massa recusado | 5 (branch fase5) | 0020 - SPRING_FREQUENCY_spring3 |
 | `*BUCKLE` | suportada (pré-carga estática linear + K_g, SLEPc GHEP, vínculos F2; NLGEOM/HYPERELASTIC recusados) | 5 (branch fase5) | 0032 - BUCKLE_beam8b |
 | `*HEAT TRANSFER` | implementada (STEADY STATE; transiente só com DIRECT) | existente; transiente em 6 | 0007 - Beam_thermal |
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | recusada | 6 | 0040 - UNCOUPLED_TEMP_DISP_thermomech2 |
@@ -213,3 +213,7 @@ Recomendação: manter dentro do escopo estrutural as tensões térmicas (`*EXPA
 ## Fase 6 (30/12/2026)
 
 Ver docs/Fases/FASE_06_termica.md. Condução permanente com CFLUX/DFLUX/FILM, estática com carga térmica (iso e ortotrópico) e transiente com DIRECT implementados; RADIATE, transiente sem DIRECT e DELTMX seguem recusados.
+
+## Fase 11a (30/12/2026)
+
+Classificação da suíte oficial do CCX 2.23 em docs/Fases/FASE_11a_suite_oficial.md. CPS/CPE (F11b) e CAX (F11c) continuam recusados explicitamente. CFD e eletromagnetismo continuam recusados (D3). Nenhum aceite silencioso restante.
