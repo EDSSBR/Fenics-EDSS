@@ -1241,7 +1241,7 @@ def dat_report(rec):
 
 def example_jobs(repo):
     jobs = []
-    cat = repo / "docs" / "CATALOGO_EXEMPLOS_CARTAS.csv"
+    cat = repo / "docs" / "05_CATALOGO_EXEMPLOS_CARTAS.csv"
     with open(cat, encoding="utf-8-sig", newline="") as f:
         for r in csv.DictReader(f):
             n = r["número"]

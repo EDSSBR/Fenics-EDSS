@@ -118,7 +118,7 @@ Exemplos 0001–0008 e `beam_hyper` contra CCX 2.23 na precisão de impressão; 
 
 ### Riscos / pontos em aberto
 
-- A documentação `docs/Cards_INP_V1.md` no próprio repositório **está desatualizada** (ainda fala em DLOAD “aproximação” e data de 18/10). A fonte da verdade é `inp_capabilities.py`.
+- A documentação `docs/historico/Cards_INP_V1.md` no próprio repositório **está desatualizada** (ainda fala em DLOAD “aproximação” e data de 18/10). A fonte da verdade é `inp_capabilities.py`.
 - Limite de 500 000 DOFs do `auto` (ALWHEEL caiu em `lu`).
 - Revisão pendente do Luiz sobre a forma da energia Neo-Hooke e o SVK no `*ELASTIC` com NLGEOM (já listada no registro de 22/11).
 - Cópia em `/workspace/Fenics-EDSS` (21/10) é anterior a tudo isso.
@@ -130,7 +130,7 @@ Não se aplica (baseline).
 ### Exemplos 0009 e 0010 (30/12/2026)
 
 - 0009 - Beam_simple_supported: `beam_simple_supported.inp`, C3D8, preparado pelo Luiz. Timoshenko: flecha analítica de 0,76262 mm; CCX 2.23 com uz mínimo de −0,74257 mm no meio do vão (−2,6%) e max|u| de 7,519478e-01 mm.
-- 0010 - Plata_with_hole: `plate_with_hole.inp`, C3D8, preparado pelo Luiz; deck e referências fora do repositório ([README](../examples/0010%20-%20Plata_with_hole/README.md)). Heywood: Kt líquido de 2,512; σxx analítica de 314,0 MPa; CCX 2.23 com 317,9 MPa na borda do furo (+1,2%).
+- 0010 - Plata_with_hole: `plate_with_hole.inp`, C3D8, preparado pelo Luiz; deck e referências fora do repositório ([README](../../examples/0010%20-%20Plata_with_hole/README.md)). Heywood: Kt líquido de 2,512; σxx analítica de 314,0 MPa; CCX 2.23 com 317,9 MPa na borda do furo (+1,2%).
 - Os dois decks originais corrigidos pelo Luiz rodam no Fenics-EDSS sem ajustes. Comparação Fenics-EDSS × CCX: [plano Agile](PLANO_AGILE_CARTAS_CCX.md), seção 11.
 
 ### Exemplos (links verificados HTTP 200)

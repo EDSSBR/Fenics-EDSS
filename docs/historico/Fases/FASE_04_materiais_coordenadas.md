@@ -102,7 +102,7 @@ Comando: git rebase --onto 0be51ed 4ccefa2 fase4, no worktree /home/valdir/mike-
 | Pendência da F2: recusas de *RIGID BODY | 129a114 | f3c7274 |
 | Fase 4: materiais e sistemas de coordenadas | e7d31c1 | d7d6ecf |
 
-Único conflito: docs/PLANO_AGILE_CARTAS_CCX.md, nas linhas das Fases 3 e 4. Mantida a linha da Fase 3 do dev (integrada, com as ressalvas do Luiz corrigidas) e a linha da Fase 4 da branch. A matriz foi combinada automaticamente; os catálogos e os exemplos 0009/0010 são os do dev (68a104f e 9728dfc). Preservados o C3D6 com os 2 pontos de integração do CCX e a recusa do C3D15, sem o protótipo.
+Único conflito: docs/historico/PLANO_AGILE_CARTAS_CCX.md, nas linhas das Fases 3 e 4. Mantida a linha da Fase 3 do dev (integrada, com as ressalvas do Luiz corrigidas) e a linha da Fase 4 da branch. A matriz foi combinada automaticamente; os catálogos e os exemplos 0009/0010 são os do dev (68a104f e 9728dfc). Preservados o C3D6 com os 2 pontos de integração do CCX e a recusa do C3D15, sem o protótipo.
 
 A suíte, os 13 casos contra o CCX e a regressão foram executados em d7d6ecf. O commit seguinte altera somente este memorial. Branch pronta para validação, sem merge no dev.
 

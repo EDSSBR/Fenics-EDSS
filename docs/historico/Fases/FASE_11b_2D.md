@@ -87,7 +87,7 @@ A F11a recusava coordenadas omitidas até implementar a leitura correta. A F11b 
 | Pacote oficial, base F11a (`f8ee43c`) | 638 | 73 | 565 | 0 | 0 |
 | Pacote oficial, F11b | 638 | 79 | 559 | 0 | 0 |
 
-Nenhum deck aprovado anteriormente regrediu. Seis decks passaram de RECUSADO para APROVADO: `planestrain`, `planestrain2`, `planestress`, `planestress2`, `planestress3` e `beam10p` (C3D10, por causa da leitura de coordenadas omitidas; erro 5,67e-8). Dos 79 aprovados do pacote, 67 foram comparados com o `.dat.ref`; nos exemplos, 14 de 15. `rot1` e `rot2` continuam comparados com Euler-Bernoulli. Tabelas completas: `docs/Fases/FASE_11b_suite_oficial.csv` e `docs/Fases/FASE_11b_exemplos.csv`.
+Nenhum deck aprovado anteriormente regrediu. Seis decks passaram de RECUSADO para APROVADO: `planestrain`, `planestrain2`, `planestress`, `planestress2`, `planestress3` e `beam10p` (C3D10, por causa da leitura de coordenadas omitidas; erro 5,67e-8). Dos 79 aprovados do pacote, 67 foram comparados com o `.dat.ref`; nos exemplos, 14 de 15. `rot1` e `rot2` continuam comparados com Euler-Bernoulli. Tabelas completas: `docs/historico/Fases/FASE_11b_suite_oficial.csv` e `docs/historico/Fases/FASE_11b_exemplos.csv`.
 
 ## Classificação dos 16 decks CPS/CPE
 
@@ -131,4 +131,4 @@ CAX (F11c); `*FREQUENCY` e `*BUCKLE` 2D; NLGEOM; contato e TIE; térmico, temper
 
 Na Fase 11c, o coeficiente de hourglass comum a CPS4R, CPE4R e CAX4R (src/fc_plane2d.py) foi corrigido de λ+2μ para E, conforme hgstiffness.f do CCX 2.23. As tabelas acima registram a validação original da F11b.
 
-Na viga em balanço 10×2, a diferença da flecha em relação ao CCX caiu de 21,22% (−0,3922007 contra −0,4978702 mm) para 0,080% (−0,4982675 mm) em CPS4R, e de 20,94% para menos de 0,001% em CPE4R. A flexão em CPS4R tem teste permanente em tests/test_phase11c_cax.py. Na reclassificação do pacote oficial, nenhum deck aprovado regrediu; o pacote não contém decks CPS4R/CPE4R. CAX estático linear foi implementado na F11c. Detalhes em docs/Fases/FASE_11c_CAX.md.
+Na viga em balanço 10×2, a diferença da flecha em relação ao CCX caiu de 21,22% (−0,3922007 contra −0,4978702 mm) para 0,080% (−0,4982675 mm) em CPS4R, e de 20,94% para menos de 0,001% em CPE4R. A flexão em CPS4R tem teste permanente em tests/test_phase11c_cax.py. Na reclassificação do pacote oficial, nenhum deck aprovado regrediu; o pacote não contém decks CPS4R/CPE4R. CAX estático linear foi implementado na F11c. Detalhes em docs/historico/Fases/FASE_11c_CAX.md.

@@ -134,7 +134,7 @@ Conflitos do rebase em src/inp_capabilities.py, src/inp_parser.py e src/run_from
 
 ### Verificação após rebase sobre dev 3e1e978 (F9)
 
-Conflitos em `src/inp_capabilities.py`, `src/inp_parser.py` e `docs/PLANO_AGILE_CARTAS_CCX.md`, resolvidos mantendo F6, F7, F8, F9 e F10.
+Conflitos em `src/inp_capabilities.py`, `src/inp_parser.py` e `docs/historico/PLANO_AGILE_CARTAS_CCX.md`, resolvidos mantendo F6, F7, F8, F9 e F10.
 
 - **Suíte completa no Docker:** **410 passed, 0 failed** (10 testes novos: recusas, aviso de PIPE e convenção de normal).
 - **Regressão exemplos 0001–0008:** 8/8 com exit 0; passos, VTU e reações idênticos à referência do dev com F8 (`mdf24/reg`).

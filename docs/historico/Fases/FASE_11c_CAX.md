@@ -116,7 +116,7 @@ A placa e a viga CPS4R entraram como test_bending_4r_matches_ccx em tests/test_p
 | Pacote oficial, F11c | 638 | 80 | 558 | 0 | 0 |
 | Exemplos 0011–0087 | 77 | 15 | 62 | 0 | 0 |
 
-O único delta de classe foi axial, de RECUSADO a APROVADO, porque a F11c implementa CAX. Nenhum deck antes aprovado mudou de classe nem de erro registrado. O pacote oficial não contém deck com CPS4R, CPE4R ou CAX4R; por isso a correção do hourglass não altera os valores registrados na classificação oficial. Tabelas: docs/Fases/FASE_11c_suite_oficial.csv e docs/Fases/FASE_11c_exemplos.csv.
+O único delta de classe foi axial, de RECUSADO a APROVADO, porque a F11c implementa CAX. Nenhum deck antes aprovado mudou de classe nem de erro registrado. O pacote oficial não contém deck com CPS4R, CPE4R ou CAX4R; por isso a correção do hourglass não altera os valores registrados na classificação oficial. Tabelas: docs/historico/Fases/FASE_11c_suite_oficial.csv e docs/historico/Fases/FASE_11c_exemplos.csv.
 
 ## Testes
 

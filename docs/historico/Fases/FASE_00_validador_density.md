@@ -2,7 +2,7 @@
 
 **Data:** 30/12/2026 (America/Sao_Paulo, UTC-3)  
 **Branch:** `dev` (sobre `25c6091`; `*DENSITY`/GRAV/CENTRIF/unidades já commitados em `a8d7847`, validador estrito aprovado com ressalvas pelo Luiz em 30/12/2026; correções em `FASE_01_estatica_completa.md`, seção 7)  
-**Plano de referência:** `docs/PLANO_AGILE_CARTAS_CCX.md` v1.0
+**Plano de referência:** `docs/historico/PLANO_AGILE_CARTAS_CCX.md` v1.0
 
 ---
 

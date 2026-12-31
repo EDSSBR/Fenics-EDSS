@@ -34,7 +34,7 @@ Fenics-EDSS/
 
 - Shared: [`docker-compose-general.yaml`](docker-compose-general.yaml)
 - Por máquina: `docker-compose.yaml` (gitignored)
-- Detalhes: [docs/DOCKER_COMPOSE.md](docs/DOCKER_COMPOSE.md)
+- Detalhes da instalação: [docs/02_INSTALACAO.md](docs/02_INSTALACAO.md) (compose por máquina: [docs/historico/DOCKER_COMPOSE.md](docs/historico/DOCKER_COMPOSE.md))
 
 ```bash
 docker compose -f docker-compose-general.yaml -f docker-compose.yaml build
@@ -52,8 +52,8 @@ docker compose run --rm fenicsx python3 /app/examples/poisson.py
 
 ## Documentação
 
-- Overview técnico (fluxo, maturidade, riscos): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Índice: [docs/README.md](docs/README.md)
+- Overview técnico (fluxo, maturidade, riscos): [docs/01_ARQUITETURA.md](docs/01_ARQUITETURA.md)
+- Índice: [docs/00_README.md](docs/00_README.md)
 ## Solver a partir de .inp
 
 Cada job informa o arquivo de entrada e o diretório de saída daquele job.
@@ -88,4 +88,4 @@ docker run --rm \
 
 Não reutilize um container de nome fixo (`docker exec fenicsx-edss`).
 Dois jobs ao mesmo tempo precisam de diretórios de saída diferentes.
-O contrato completo está em `docs/Contrato_Integracao_FemEDSS.md`.
+O contrato completo está em `docs/03_CONTRATO_INTEGRACAO_FEMEDSS.md`.

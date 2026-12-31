@@ -37,7 +37,7 @@ Arquivos desta entrega:
 - `tests/fixtures/t2_patch_block.inp` (SHA-256 `4e0cadb41273f7015e2ea5db621f014f1b55410943fa3e617c448853dbd01076`) e cópia compacta `.ccx.inp` (`cadc0d7e23d24717670f7891039cc49a533c691408b490de43b8057ea4d3ae98`)
 - `tests/fixtures/t2_patch_tracao.inp` (SHA-256 `ee8f6f63cd7a3da9ae9cd693486853fbaf5a59923f27a4c90c36dc4307be7b32`) e cópia compacta `.ccx.inp` (`a44c7dfb2acf04270d20376f3dddd26941c0e34de7cb38b8d1102854edb2c888`)
 - `tests/fixtures/t0_hydrostatic_block.inp` (SHA-256 `6d81d1be36a8de1c9f39f30b24d2e974e77439b26e4a91b5c1537b0a1fe4d763`) e cópia compacta `.ccx.inp` (`1c59044a97e0e475dd7b5f753fae529c987d0facb23f5539819e3b525514aff2`)
-- tabelas ponto a ponto em `docs/fc/sprint2-fenics-vs-ccx/`
+- tabelas ponto a ponto em `docs/historico/fc/sprint2-fenics-vs-ccx/`
 - este documento
 
 As cópias `.ccx.inp` acrescentam `*HEADING` e `*EL PRINT`, aceitos no CCX e **rejeitados** pela whitelist do perfil FC. Os `*CLOAD` das fixtures FC foram realinhados ao gerador (soma determinística + formato `.15e`); as cópias compactas `.ccx.inp` permaneceram com o mesmo hash. Os arquivos já sujos no tree (`input/beam_nset.inp`, `input/teste.inp`, `docs/Information_TBD.odt`) **não** foram incluídos.
@@ -57,10 +57,10 @@ Solver Fenics desta comparação: **LU**, like-for-like com o SPOOLES do CCX. 12
 
 **Tabelas ponto a ponto** (um registro por nó e por elemento), referenciadas aqui e gravadas em:
 
-- `docs/fc/sprint2-fenics-vs-ccx/t2_patch_dirichlet_nos.csv` e `t2_patch_dirichlet_elementos.csv`
-- `docs/fc/sprint2-fenics-vs-ccx/t2_patch_tracao_nos.csv` e `t2_patch_tracao_elementos.csv`
-- `docs/fc/sprint2-fenics-vs-ccx/t0_hydrostatic_nos.csv` e `t0_hydrostatic_elementos.csv`
-- resumo: `docs/fc/sprint2-fenics-vs-ccx/resumo.json` (e `README.md` das colunas)
+- `docs/historico/fc/sprint2-fenics-vs-ccx/t2_patch_dirichlet_nos.csv` e `t2_patch_dirichlet_elementos.csv`
+- `docs/historico/fc/sprint2-fenics-vs-ccx/t2_patch_tracao_nos.csv` e `t2_patch_tracao_elementos.csv`
+- `docs/historico/fc/sprint2-fenics-vs-ccx/t0_hydrostatic_nos.csv` e `t0_hydrostatic_elementos.csv`
+- resumo: `docs/historico/fc/sprint2-fenics-vs-ccx/resumo.json` (e `README.md` das colunas)
 
 ### Medido — T2 patch (Dirichlet no contorno)
 
@@ -152,7 +152,7 @@ Fonte (somente leitura): `/home/valdir/GROK_BOTS/Luiz (CAE specialist)/FC-reviso
 
 | # | Achado | Resolução |
 |---|---|---|
-| 1 (média) | Comparação Fenics × CCX like-for-like, por ID, não estava tabelada. | Incluídas as tabelas ponto a ponto em `docs/fc/sprint2-fenics-vs-ccx/` (nós e elementos dos três casos), referenciadas na §2. Números coincidem com o resumo já medido no commit `7c0bd3b`. |
+| 1 (média) | Comparação Fenics × CCX like-for-like, por ID, não estava tabelada. | Incluídas as tabelas ponto a ponto em `docs/historico/fc/sprint2-fenics-vs-ccx/` (nós e elementos dos três casos), referenciadas na §2. Números coincidem com o resumo já medido no commit `7c0bd3b`. |
 | 2 (média) | O teste de COORD (\|Δx\| ≤ 1e-9·L_ref) fica abaixo do piso de impressão do `.dat`. | Documentada a proposta de Luiz: \|Δx\| ≤ 1e-9·L_ref + 2·ulp₁₃.₆(\|x\|), ou ≤ 1e-9·L_ref + 1e-6·(1 mm + \|x\|). **Não** é imposta como critério congelado; o max\|ΔCOORD\| medido (4,996e-7 mm) fica só reportado. |
 | 3 (baixa) | Suíte Fenics não reproduzida no computador do Luiz. | Sem ação de código. A suíte é reexecutada nesta correção (ver §7). |
 | 4 (baixa) | Asserts do pytest mais folgados que C4/C5/C6; C6 do solver só impresso. | Asserts passaram a usar C4/C5/C6 com as refs **PROPOSTAS** de Luiz (T2: 0,222 mm e 289,473684 MPa; T0: 4,857e-4 mm e 10 MPa). No T0, σvm em memória é assertado contra 1e-12·\|p\|. Tudo rotulado PROPOSTA, pendente do Valdir. |

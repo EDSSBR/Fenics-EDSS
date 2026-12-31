@@ -26,7 +26,7 @@ O perfil FC da branch `a6e13c9` recusou o INP na primeira tentativa util por doi
 - ignorar `*DENSITY` de forma **explicita** no manifesto (metadado; a massa nao entra na estatica linear, sem gravitacao nem inercia);
 - aceitar `*EL PRINT` como pedido de saida de tensao, no mesmo espirito de `*EL FILE` / `*NODE PRINT`.
 
-Teste `tests/test_fc_profile.py`: **29 passed** no container efemero da mesma imagem. Docs: `docs/FC_PROFILE.md`.
+Teste `tests/test_fc_profile.py`: **29 passed** no container efemero da mesma imagem. Docs: `docs/06_PERFIL_FC.md`.
 
 (Uma tentativa anterior morreu em 1 s porque a imagem nao tem `/usr/bin/time`; o pico passou a ser medido pelo cgroup e por `resource.ru_maxrss`. Logs em `_run/container.log.attempt1-notime` e `_run/attempt2-whitelist/`.)
 

@@ -3,7 +3,7 @@
 **Data:** 30/12/2026 (America/Sao_Paulo, UTC-3)  
 **Branch:** fase3, worktree /home/valdir/mike-tmp/fenics-f3, criada a partir de 6ad8810 (Fases 0 e 1) com a Fase 2 aplicada em commit local c488f87 ("F2 vinculos lineares (pendente validacao Luiz)"). Esse commit local inclui a correção da ressalva do Luiz na F2 (DOF dependente de *EQUATION com *BOUNDARY ou repetido em duas equações, recusado com exit 2), copiada da working tree principal às 11:59.  
 **Estado:** implementação parcial, aprovada com ressalva pelo Luiz em 30/12/2026. Ressalvas corrigidas (seção 7). Para entrar em dev, a fase3 é rebaseada sobre o HEAD atual de dev, descartando o commit local c488f87 da F2; o memorial da F2 que vale é o de dev.  
-**Plano de referência:** docs/PLANO_AGILE_CARTAS_CCX.md v1.0, Fase 3: "Sólidos 3D: C3D20, C3D20R, C3D8R, C3D8I, C3D6, C3D15 e malhas mistas".
+**Plano de referência:** docs/historico/PLANO_AGILE_CARTAS_CCX.md v1.0, Fase 3: "Sólidos 3D: C3D20, C3D20R, C3D8R, C3D8I, C3D6, C3D15 e malhas mistas".
 
 ---
 

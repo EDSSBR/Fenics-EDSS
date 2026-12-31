@@ -3,7 +3,7 @@
 **Data:** 30/12/2026 (America/Sao_Paulo, UTC-3)  
 **Cópia isolada:** `/home/valdir/mike-tmp/fenics-f2` (patch em `/home/valdir/mike-tmp/fenics-f2/FASE2.patch`). Essa cópia partiu de um estado anterior das Fases 0 e 1 e **não continha** as correções do commit `6ad8810` em `fc_pressure.py`, `inp_parser.py` e `inp_capabilities.py`.  
 **Commit:** a Fase 2 é commitada em `dev` a partir da working tree do repositório `/mnt/MAIN/001_EDSS/GIT_PJR/FemEDSS/Fenics-EDSS`, sobre `6ad8810`, com as correções das Fases 0 e 1 preservadas.  
-**Plano de referência:** `docs/PLANO_AGILE_CARTAS_CCX.md` v1.0
+**Plano de referência:** `docs/historico/PLANO_AGILE_CARTAS_CCX.md` v1.0
 
 ---
 

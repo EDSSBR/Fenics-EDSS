@@ -3,7 +3,7 @@
 **Data:** 30/12/2026 (America/Sao_Paulo, UTC-3)  
 **Branch:** `fase5`, worktree `/home/valdir/mike-tmp/fenics-f5`, criada a partir de `0be51ed` (Fases 0–3 + exemplos 0009/0010).  
 **Estado:** concluída e aprovada pelo Luiz em 30/12/2026, após os ajustes finais da seção 7; integrada em `dev`.  
-**Plano de referência:** `docs/PLANO_AGILE_CARTAS_CCX.md` v1.0, Fase 5: "Modal e flambagem: `*FREQUENCY`, `*BUCKLE`, `*MASS`".
+**Plano de referência:** `docs/historico/PLANO_AGILE_CARTAS_CCX.md` v1.0, Fase 5: "Modal e flambagem: `*FREQUENCY`, `*BUCKLE`, `*MASS`".
 
 ---
 
@@ -102,7 +102,7 @@ Referência executada no mesmo ambiente com a imagem `ubuntu-calculix:condaforge
 
 **Parecer:** APROVADA COM RESSALVA. Frequências, modos e fatores de flambagem batem com o CCX 2.23. Duas correções pedidas antes do merge.
 
-**Rebase:** fase5 rebaseada sobre dev 9aa0a1f (F4 + F4.1). Conflitos em docs/PLANO_AGILE_CARTAS_CCX.md (mantida a linha da F4 implementada e a linha da F5 implementada) e em src/inp_capabilities.py (mantidos ORIENTATION/TRANSFORM e GLOBAL em *NODE FILE/*EL FILE/*NODE PRINT/*EL PRINT da F4/F4.1, e acrescentados FREQUENCY/BUCKLE e o parâmetro FREQUENCY de impressão da F5). A F4.1 (cauchy_stress_local/strain_local, GLOBAL por passo) foi preservada.
+**Rebase:** fase5 rebaseada sobre dev 9aa0a1f (F4 + F4.1). Conflitos em docs/historico/PLANO_AGILE_CARTAS_CCX.md (mantida a linha da F4 implementada e a linha da F5 implementada) e em src/inp_capabilities.py (mantidos ORIENTATION/TRANSFORM e GLOBAL em *NODE FILE/*EL FILE/*NODE PRINT/*EL PRINT da F4/F4.1, e acrescentados FREQUENCY/BUCKLE e o parâmetro FREQUENCY de impressão da F5). A F4.1 (cauchy_stress_local/strain_local, GLOBAL por passo) foi preservada.
 
 ### 6.1 Ressalva 2 — participação e massa efetiva rotacional em torno da origem global (corrigida)
 

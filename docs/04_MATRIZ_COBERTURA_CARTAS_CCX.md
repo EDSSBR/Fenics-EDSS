@@ -166,7 +166,7 @@ Status: **suportada/parcial** = interpretada; **parcial** = interpretada, mas ne
 | `*PHYSICAL CONSTANTS` | lida (F6); só entra com `*RADIATE`, que segue recusado | 0 / 6 | 0039 - RADIATE_oneel8ra |
 | `*CONTROLS` | recusada | 8 | 0049 - CONTROLS_GAP_CONDUCTANCE_contact7 |
 | `*TIME POINTS` | recusada | 8 | 0050 - TIME_POINTS_beamnlptp |
-| `*RESTART` | recusada (F11d: READ depende do binário .rin do CCX; ver docs/Fases/FASE_11d_saidas_restart.md) | 11 | 0085 - RESTART_beamwrite |
+| `*RESTART` | recusada (F11d: READ depende do binário .rin do CCX; ver docs/historico/Fases/FASE_11d_saidas_restart.md) | 11 | 0085 - RESTART_beamwrite |
 | `*MODEL CHANGE` | recusada | 9 | 0059 - CLEARANCE_contact14 |
 | `*SUBSTRUCTURE GENERATE` | recusada | 11 | 0086 - SUBSTRUCTURE_substructure |
 | `*SUBSTRUCTURE MATRIX OUTPUT` | recusada | 11 | 0086 - SUBSTRUCTURE_substructure |
@@ -212,14 +212,14 @@ Recomendação: manter dentro do escopo estrutural as tensões térmicas (`*EXPA
 
 ## Fase 6 (30/12/2026)
 
-Ver docs/Fases/FASE_06_termica.md. Condução permanente com CFLUX/DFLUX/FILM, estática com carga térmica (iso e ortotrópico) e transiente com DIRECT implementados; RADIATE, transiente sem DIRECT e DELTMX seguem recusados.
+Ver docs/historico/Fases/FASE_06_termica.md. Condução permanente com CFLUX/DFLUX/FILM, estática com carga térmica (iso e ortotrópico) e transiente com DIRECT implementados; RADIATE, transiente sem DIRECT e DELTMX seguem recusados.
 
 ## Fase 11a (30/12/2026)
 
-Classificação da suíte oficial do CCX 2.23 em docs/Fases/FASE_11a_suite_oficial.md. CPS/CPE (F11b, estática linear) integrados em `dev` (`fd270a5`; ver `docs/Fases/FASE_11b_2D.md`); CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R (F11c, estática linear) implementados sobre esse `dev` (ver `docs/Fases/FASE_11c_CAX.md`); CAX com NLGEOM, contato, térmica, *FREQUENCY e misturas continua recusado explicitamente. CFD e eletromagnetismo continuam recusados (D3). Nenhum aceite silencioso restante.
+Classificação da suíte oficial do CCX 2.23 em docs/historico/Fases/FASE_11a_suite_oficial.md. CPS/CPE (F11b, estática linear) integrados em `dev` (`fd270a5`; ver `docs/historico/Fases/FASE_11b_2D.md`); CAX3/CAX4/CAX4R/CAX6/CAX8/CAX8R (F11c, estática linear) implementados sobre esse `dev` (ver `docs/historico/Fases/FASE_11c_CAX.md`); CAX com NLGEOM, contato, térmica, *FREQUENCY e misturas continua recusado explicitamente. CFD e eletromagnetismo continuam recusados (D3). Nenhum aceite silencioso restante.
 
 Atualização sobre a F10 (dev 1cbf031): correções de *ELASTIC dependente de temperatura (a rigidez usa E e ν da temperatura), *EQUATION com *TRANSFORM, Newton em rotação de corpo rígido e número de modos em cascas/vigas nativas. Zero falhas e zero aceites silenciosos na suíte oficial.
 
 ## Fase 11d (30/12/2026)
 
-Saídas CENT, EVOL, THE, ENER e ELSE implementadas em estática linear de sólidos 3D; NOE em sólidos, ERR, *SECTION PRINT, saídas de contato (*CONTACT PRINT/FILE/OUTPUT) e *RESTART encerram o plano como recusas D1. Pacote oficial: 84 APROVADO, 554 RECUSADO, 0 FALHA, 0 ACEITO SILENCIOSO. Ver docs/Fases/FASE_11d_saidas_restart.md.
+Saídas CENT, EVOL, THE, ENER e ELSE implementadas em estática linear de sólidos 3D; NOE em sólidos, ERR, *SECTION PRINT, saídas de contato (*CONTACT PRINT/FILE/OUTPUT) e *RESTART encerram o plano como recusas D1. Pacote oficial: 84 APROVADO, 554 RECUSADO, 0 FALHA, 0 ACEITO SILENCIOSO. Ver docs/historico/Fases/FASE_11d_saidas_restart.md.

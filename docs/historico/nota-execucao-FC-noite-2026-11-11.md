@@ -111,7 +111,7 @@ Sobre a malha da run auxiliar (476960 C3D4). q = 6√2 V / l_rms³, limiar 0,1. 
 
 ### 4) Commits e documentos
 
-Commit local apenas (sem push). `docs/FC_PROFILE.md` atualizado. Esta nota em `FC/nota-execucao-FC-noite-2026-11-11.md` e copia em `docs/`, tambem no Drive (pasta FC `1EWCNZ5WEzVoJjhOkP7IswSS2ZiwoiwtF`). Arquivos sujos do usuario no tree (`D input/beam_nset.inp`, `D input/teste.inp`, `?? docs/Information_TBD.odt`) nao foram incluídos.
+Commit local apenas (sem push). `docs/06_PERFIL_FC.md` atualizado. Esta nota em `FC/nota-execucao-FC-noite-2026-11-11.md` e copia em `docs/`, tambem no Drive (pasta FC `1EWCNZ5WEzVoJjhOkP7IswSS2ZiwoiwtF`). Arquivos sujos do usuario no tree (`D input/beam_nset.inp`, `D input/teste.inp`, `?? docs/Information_TBD.odt`) nao foram incluídos.
 
 ---
 

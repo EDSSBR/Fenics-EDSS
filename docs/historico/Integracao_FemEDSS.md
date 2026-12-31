@@ -10,7 +10,7 @@ uploads/<CNPJ>/<id do usuário>/<id do job>/{input,output}
 
 e compacta só a pasta `output` daquele job. O FeniCS-EDSS precisa receber
 o `.inp` e o diretório de saída por chamada. O contrato está em
-`docs/Contrato_Integracao_FemEDSS.md`.
+`docs/03_CONTRATO_INTEGRACAO_FEMEDSS.md`.
 
 ```bash
 docker run --rm \
