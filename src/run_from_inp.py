@@ -604,7 +604,10 @@ def run_from_inp(inp_path: str, output_dir: str = "/app/output", debug: int = 0,
             run_structural_static_step,
         )
         from fc_plane2d import is_plane_model, run_plane_static_step
-        if is_plane_model(model):
+        from fc_cax import is_cax_model, run_cax_static_step
+        if is_cax_model(model):
+            result, extra = run_cax_static_step(model, step, output_base, debug=debug)
+        elif is_plane_model(model):
             result, extra = run_plane_static_step(model, step, output_base, debug=debug)
         elif is_structural_model(model):
             if step.analysis_type == "frequency":

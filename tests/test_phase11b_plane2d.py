@@ -151,9 +151,10 @@ def _refused(r, out, *parts):
     assert not list(out.rglob("*.vtu"))
 
 
-def test_refuse_cax(tmp_path):
+def test_cax_now_implemented_in_phase11c(tmp_path):
+    # CAX deixou de ser recusado na Fase 11c (testes em tests/test_phase11c_cax.py).
     r, out = cli_text(tmp_path, quad_deck("CPS4").replace("TYPE=CPS4", "TYPE=CAX4"), "cax")
-    _refused(r, out, "CAX4")
+    assert r.returncode == 0, r.stdout
 
 
 def test_refuse_nlgeom(tmp_path):

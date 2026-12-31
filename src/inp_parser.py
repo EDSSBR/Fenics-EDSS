@@ -585,6 +585,7 @@ NODES_PER_ELEMENT = {
     "B31": 2, "B32": 3, "B32R": 3,
     "CPS3": 3, "CPE3": 3, "CPS4": 4, "CPE4": 4, "CPS4R": 4, "CPE4R": 4,
     "CPS6": 6, "CPE6": 6, "CPS8": 8, "CPE8": 8, "CPS8R": 8, "CPE8R": 8,
+    "CAX3": 3, "CAX4": 4, "CAX4R": 4, "CAX6": 6, "CAX8": 8, "CAX8R": 8,
 }
 
 
@@ -774,7 +775,8 @@ def parse_inp(path: str, debug: int = 0, profile: Optional[str] = None) -> INPMo
                 continue
             # Fase 3: C3D20/C3D20R lidos com os 20 nos (continuacoes incluidas).
             supported_elem = etype in ("C3D4", "C3D6", "C3D8", "C3D10", "C3D20", "C3D20R", "S3", "S4", "S4R", "S6", "S8", "S8R", "B31", "B32", "B32R",
-            "CPS3", "CPS4", "CPS4R", "CPS6", "CPS8", "CPS8R", "CPE3", "CPE4", "CPE4R", "CPE6", "CPE8", "CPE8R")
+            "CPS3", "CPS4", "CPS4R", "CPS6", "CPS8", "CPS8R", "CPE3", "CPE4", "CPE4R", "CPE6", "CPE8", "CPE8R",
+            "CAX3", "CAX4", "CAX4R", "CAX6", "CAX8", "CAX8R")
             npe = NODES_PER_ELEMENT.get(etype)
             i += 1
             if not supported_elem:

@@ -662,6 +662,8 @@ def compare(deck, out, manifest, refs):
     native = any(re.match(r"^(S\d|B\d|T\dD)", e) for e in elements)
     # Fase 11b: CPS/CPE nativos sao formulacao 2D; o CCX expande para C3D. D9: ate 5%.
     plane = bool(elements) and all(e.startswith(("CPS", "CPE")) for e in elements)
+    # Fase 11c: CAX nativo; o CCX expande para um setor C3D de 2 graus. D9: ate 5%.
+    plane = plane or (bool(elements) and all(e.startswith("CAX") for e in elements))
     results, missing = [], []
 
     for info in manifest.get("steps", []):

@@ -34,7 +34,8 @@ BEAM_ELEMENTS = {"B31", "B32", "B32R"}
 STRUCTURAL_ELEMENTS = SHELL_ELEMENTS | BEAM_ELEMENTS
 PLANE_ELEMENTS = {"CPS3", "CPS4", "CPS4R", "CPS6", "CPS8", "CPS8R",
                   "CPE3", "CPE4", "CPE4R", "CPE6", "CPE8", "CPE8R"}
-IMPLEMENTED_ELEMENTS = SOLID_ELEMENTS | STRUCTURAL_ELEMENTS | PLANE_ELEMENTS
+CAX_ELEMENTS = {"CAX3", "CAX4", "CAX4R", "CAX6", "CAX8", "CAX8R"}
+IMPLEMENTED_ELEMENTS = SOLID_ELEMENTS | STRUCTURAL_ELEMENTS | PLANE_ELEMENTS | CAX_ELEMENTS
 SPRING_ELEMENTS = {"SPRINGA", "SPRING1", "SPRING2"}
 
 # Cartoes interpretados pelo solver.
@@ -1532,6 +1533,81 @@ def validate_capabilities(model) -> None:
         for nid, nd in model.nodes.items():
             if abs(float(nd.z)) > 0.0:
                 errors.append("*NODE {0}: coordenada z={1} nao nula em modelo de elementos planos 2D; a Fase 11b exige o plano z=0.".format(nid, nd.z))
+                break
+
+    # Fase 11c: elementos axissimetricos CAX, D1.
+    cax_types = sorted(set(types) & CAX_ELEMENTS)
+    if cax_types:
+        cax_lbl = "/".join(cax_types)
+        ln_c0 = elem_lines.get(cax_types[0])
+        for ln_c, header_c in rec.keywords:
+            key_c = normalize_keyword(header_c)
+            if key_c in ("TIE", "CONTACT PAIR", "CLEARANCE"):
+                errors.append("L{0}: *{1} com elementos axissimetricos ({2}) nao implementado na Fase 11c. Cartao: {3}".format(
+                    ln_c, key_c, cax_lbl, header_c.strip()))
+            if key_c in ("TEMPERATURE", "EXPANSION", "HEAT TRANSFER", "COUPLED TEMPERATURE-DISPLACEMENT"):
+                errors.append("L{0}: *{1} com elementos axissimetricos ({2}) nao implementado na Fase 11c (sem carga termica em CAX). Cartao: {3}".format(
+                    ln_c, key_c, cax_lbl, header_c.strip()))
+            if key_c == "INITIAL CONDITIONS" and "TEMPERATURE" in header_c.upper():
+                errors.append("L{0}: *INITIAL CONDITIONS, TYPE=TEMPERATURE com elementos axissimetricos ({1}) nao implementado na Fase 11c. Cartao: {2}".format(
+                    ln_c, cax_lbl, header_c.strip()))
+        if getattr(model, "equations", []) or getattr(model, "rigid_bodies", []) or getattr(model, "spring_elements", {}) or getattr(model, "mpcs", []):
+            errors.append("L{0}: *EQUATION, *MPC, *RIGID BODY ou *SPRING com elementos axissimetricos ({1}) nao implementado na Fase 11c.".format(ln_c0, cax_lbl))
+        for mat in model.materials.values():
+            if getattr(mat, "hyperelastic", False):
+                errors.append("*HYPERELASTIC com elementos axissimetricos ({0}) nao implementado na Fase 11c (apenas *ELASTIC isotropico).".format(cax_lbl))
+            if getattr(mat, "elastic_type", "ISO") not in ("ISO", "ISOTROPIC"):
+                errors.append("*ELASTIC, TYPE={0} com elementos axissimetricos ({1}) nao implementado na Fase 11c (apenas isotropico).".format(mat.elastic_type, cax_lbl))
+        for sname, (off_v, ln_o) in (getattr(model, "solid_section_offset", {}) or {}).items():
+            errors.append("L{0}: *SOLID SECTION, OFFSET={1} com elementos axissimetricos ({2}) nao implementado na Fase 11c.".format(ln_o, off_v, cax_lbl))
+        sec_elsets = {k.upper() for k in model.solid_sections}
+        covered = set()
+        elsets_up = {k.upper(): v for k, v in model.elsets.items()}
+        for sname in sec_elsets:
+            covered.update(int(e) for e in elsets_up.get(sname, []))
+        missing_sec = sorted(int(e) for e in model.elements if int(e) not in covered and model.elements[e].type.upper() in CAX_ELEMENTS)
+        if missing_sec:
+            errors.append("Elementos axissimetricos ({0}) sem *SOLID SECTION: {1}{2}.".format(
+                cax_lbl, missing_sec[:10], " ..." if len(missing_sec) > 10 else ""))
+        for n, (step, is_nl) in enumerate(zip(model.steps, nl), start=1):
+            if is_nl:
+                errors.append("L{0}: *STEP, parametro NLGEOM: Passo {1}: NLGEOM com elementos axissimetricos ({2}) nao implementado na Fase 11c (apenas analise linear).".format(
+                    step.line, n, cax_lbl))
+            if step.analysis_type != "static":
+                errors.append("L{0}: *STEP, parametro procedimento: Passo {1}: procedimento '{2}' com elementos axissimetricos ({3}) nao implementado na Fase 11c (apenas *STATIC linear).".format(
+                    step.line, n, step.analysis_type, cax_lbl))
+            if getattr(step, "dsloads", None):
+                errors.append("Passo {0}: *DSLOAD com elementos axissimetricos ({1}) nao implementado na Fase 11c.".format(n, cax_lbl))
+            for dl in step.dloads:
+                if dl.face.upper() not in ("P1", "P2", "P3", "P4"):
+                    errors.append("Passo {0}: *DLOAD tipo {1} nao implementado para elementos axissimetricos ({2}) (use P1..P4 nas arestas, GRAV ou CENTRIF).".format(
+                        n, dl.face, cax_lbl))
+            for bl in getattr(step, "body_loads", []):
+                if bl.kind.upper() == "GRAV":
+                    if abs(float(bl.direction[2])) > 1e-12:
+                        errors.append("Passo {0}: *DLOAD GRAV com componente fora do plano r-z em elementos axissimetricos ({1}) nao implementado na Fase 11c.".format(n, cax_lbl))
+                elif bl.kind.upper() == "CENTRIF":
+                    ax = bl.direction
+                    pt = bl.point
+                    if abs(abs(float(ax[1])) - 1.0) > 1e-9 or abs(float(pt[0])) > 1e-12 or abs(float(pt[2])) > 1e-12:
+                        errors.append("Passo {0}: *DLOAD CENTRIF com eixo diferente do eixo de simetria y (x=0) em elementos axissimetricos ({1}) nao implementado na Fase 11c.".format(n, cax_lbl))
+                else:
+                    errors.append("Passo {0}: *DLOAD {1} com elementos axissimetricos ({2}) nao implementado na Fase 11c.".format(n, bl.kind, cax_lbl))
+        all_bcs = list(model.initial_boundary) + [bc for st in model.steps for bc in st.boundary]
+        for bc in all_bcs:
+            if bc.dof not in (1, 2):
+                errors.append("*BOUNDARY com elementos axissimetricos ({0}) aceita apenas DOFs 1 e 2 (recebido DOF {1} no no {2}).".format(cax_lbl, bc.dof, bc.node))
+        for st in model.steps:
+            for cl in st.loads:
+                if cl.dof not in (1, 2):
+                    errors.append("*CLOAD com elementos axissimetricos ({0}) aceita apenas DOFs 1 e 2 (recebido DOF {1} no no {2}).".format(cax_lbl, cl.dof, cl.node))
+        for nid, nd in model.nodes.items():
+            if abs(float(nd.z)) > 0.0:
+                errors.append("L{0}: *NODE {1}: coordenada z={2} nao nula em modelo axissimetrico; a Fase 11c exige o plano z=0.".format(
+                    getattr(model, "node_lines", {}).get(nid, 0) if isinstance(getattr(model, "node_lines", {}), dict) else 0, nid, nd.z))
+                break
+            if float(nd.x) < 0.0:
+                errors.append("*NODE {0}: raio x={1} negativo em modelo axissimetrico (x = r >= 0).".format(nid, nd.x))
                 break
 
     # Fase 11a: *STEP, INC limita o numero de incrementos.
